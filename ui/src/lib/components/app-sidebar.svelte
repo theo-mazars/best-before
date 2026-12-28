@@ -9,6 +9,7 @@
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
+	import CircleUserIcon from '@lucide/svelte/icons/circle-user';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
@@ -191,6 +192,14 @@
 							{/each}
 						</DropdownMenu.RadioGroup>
 						<DropdownMenu.Separator />
+						<DropdownMenu.Item>
+							{#snippet child({ props })}
+								<a href={resolve('/(app)/account')} {...props}>
+									<CircleUserIcon />
+									Account
+								</a>
+							{/snippet}
+						</DropdownMenu.Item>
 						<DropdownMenu.Item onSelect={logout}>
 							<LogOutIcon />
 							Log out

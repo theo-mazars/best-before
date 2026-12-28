@@ -37,7 +37,7 @@ const DefaultConfigPath = "/etc/bestbefore/dashboard.conf"
 //go:embed dashboard.conf
 var ExampleConfig string
 
-var configKeys = []string{"listen", "public_url", "data_dir", "tls", "tls_cert", "tls_key", "trusted_proxies", "stale_after"}
+var configKeys = []string{"listen", "public_url", "data_dir", "tls", "tls_cert", "tls_key", "trusted_proxies", "stale_after", "session_lifetime", "session_idle"}
 
 const (
 	TLSBuiltin = "builtin" // self-signed, generated in the data directory
@@ -57,6 +57,10 @@ type Config struct {
 	// believed, with tls = proxy.
 	TrustedProxies []netip.Prefix
 	StaleAfter     time.Duration
+	// SessionLifetime and SessionIdle limit the sessions of users who chose to
+	// stay logged in; the others have fixed, shorter limits.
+	SessionLifetime time.Duration
+	SessionIdle     time.Duration
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -78,10 +82,24 @@ func LoadConfig(path string) (Config, error) {
 	if c.StaleAfter, err = time.ParseDuration(v.Get("stale_after", "48h")); err != nil || c.StaleAfter <= 0 {
 		return Config{}, fmt.Errorf("%s: stale_after must be a duration such as 48h", path)
 	}
+	if c.SessionLifetime, err = durationBetween(v.Get("session_lifetime", "720h"), browserLifetime, 90*24*time.Hour); err != nil {
+		return Config{}, fmt.Errorf("%s: session_lifetime %w", path, err)
+	}
+	if c.SessionIdle, err = durationBetween(v.Get("session_idle", "168h"), browserIdle, 30*24*time.Hour); err != nil {
+		return Config{}, fmt.Errorf("%s: session_idle %w", path, err)
+	}
 	if err := c.validate(); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
+}
+
+func durationBetween(s string, min, max time.Duration) (time.Duration, error) {
+	d, err := time.ParseDuration(s)
+	if err != nil || d < min || d > max {
+		return 0, fmt.Errorf("must be a duration from %.0fh to %.0fh", min.Hours(), max.Hours())
+	}
+	return d, nil
 }
 
 func (c Config) validate() error {

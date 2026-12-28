@@ -19,10 +19,13 @@ const (
 	// browsers would refuse it and login would silently fail.
 	sessionCookie      = "__Host-bestbefore_session"
 	plainSessionCookie = "bestbefore_session"
-	sessionLifetime    = 12 * time.Hour
-	sessionIdle        = time.Hour
-	codeLifetime       = time.Hour
-	maxFormBytes       = 64 << 10
+	// Without "Keep me logged in".
+	browserLifetime = 12 * time.Hour
+	browserIdle     = time.Hour
+	tokenLifetime   = 24 * time.Hour
+	tokenGrace      = 30 * time.Second
+	codeLifetime    = time.Hour
+	maxFormBytes    = 64 << 10
 )
 
 type web struct {
@@ -71,6 +74,8 @@ func (w *web) routes(mux *http.ServeMux) {
 	mux.Handle("POST /api/ui/login", page(http.HandlerFunc(w.login)))
 	mux.Handle("POST /api/ui/login/code", page(http.HandlerFunc(w.loginCode)))
 	mux.Handle("POST /api/ui/logout", page(http.HandlerFunc(w.apiLogout)))
+	mux.Handle("GET /api/ui/sessions", page(w.apiSession(w.sessions)))
+	mux.Handle("DELETE /api/ui/sessions/others", page(w.apiSession(w.endOtherSessions)))
 	mux.Handle("GET /api/ui/setup", page(http.HandlerFunc(w.setupInfo)))
 	mux.Handle("POST /api/ui/setup", page(http.HandlerFunc(w.completeSetup)))
 	mux.Handle("GET /api/ui/overview", page(w.apiAdmin(w.overview)))
@@ -253,7 +258,7 @@ func (w *web) cleanSessions(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
-		if err := w.store.DeleteExpiredSessions(ctx, w.now(), sessionIdle); err != nil && ctx.Err() == nil {
+		if err := w.store.DeleteExpiredSessions(ctx, w.now(), w.sessionPolicy()); err != nil && ctx.Err() == nil {
 			w.log.Error("deleting expired sessions", "error", err)
 		}
 		select {

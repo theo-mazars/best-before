@@ -8,12 +8,14 @@
 	import OtpInput from '#lib/components/otp-input.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 
 	let step = $state<'password' | 'code' | 'loading'>('password');
 	let email = $state('');
 	let password = $state('');
+	let remember = $state(false);
 	let code = $state('');
 	let error = $state('');
 	let busy = $state(false);
@@ -37,7 +39,7 @@
 		busy = true;
 		error = '';
 		try {
-			await api('POST', '/login', { email, password });
+			await api('POST', '/login', { email, password, remember });
 			password = '';
 			step = 'code';
 			await tick();
@@ -102,6 +104,10 @@
 						required
 						bind:value={password}
 					/>
+				</Field.Field>
+				<Field.Field orientation="horizontal">
+					<Checkbox id="remember" bind:checked={remember} />
+					<Field.Label for="remember" class="font-normal">Keep me logged in</Field.Label>
 				</Field.Field>
 				<Button type="submit" disabled={busy}>Continue</Button>
 			</Field.Group>

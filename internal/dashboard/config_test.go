@@ -23,7 +23,8 @@ func TestExampleConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Listen: "127.0.0.1:8443", DataDir: "/var/lib/bestbefore", TLS: TLSBuiltin, StaleAfter: 48 * time.Hour}
+	want := Config{Listen: "127.0.0.1:8443", DataDir: "/var/lib/bestbefore", TLS: TLSBuiltin, StaleAfter: 48 * time.Hour,
+		SessionLifetime: 30 * 24 * time.Hour, SessionIdle: 7 * 24 * time.Hour}
 	if !reflect.DeepEqual(c, want) {
 		t.Errorf("example loads as %+v, want the defaults %+v", c, want)
 	}
@@ -35,6 +36,11 @@ func TestConfigValidation(t *testing.T) {
 		"files without paths":         "tls = files\n",
 		"public url without scheme":   "public_url = dashboard.vpn\n",
 		"bad duration":                "stale_after = two days\n",
+		"lifetime above 90 days":      "session_lifetime = 2161h\n",
+		"lifetime under 12 hours":     "session_lifetime = 11h\n",
+		"idle above 30 days":          "session_idle = 721h\n",
+		"idle under an hour":          "session_idle = 59m\n",
+		"no idle limit":               "session_idle = 0\n",
 		"typo":                        "lisen = 127.0.0.1:8443\n",
 	} {
 		path := filepath.Join(t.TempDir(), "dashboard.conf")
@@ -42,6 +48,15 @@ func TestConfigValidation(t *testing.T) {
 		if _, err := LoadConfig(path); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestSessionLimits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dashboard.conf")
+	os.WriteFile(path, []byte("session_lifetime = 2160h\nsession_idle = 720h\n"), 0o600)
+	c, err := LoadConfig(path)
+	if err != nil || c.SessionLifetime != 90*24*time.Hour || c.SessionIdle != 30*24*time.Hour {
+		t.Errorf("highest limits: %+v, %v", c, err)
 	}
 }
 
