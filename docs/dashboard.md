@@ -161,9 +161,10 @@ limits with `session_lifetime` (up to 90 days) and `session_idle` (up to 30
 days) in the configuration; existing sessions follow the new limits after a
 restart. Only tick it on a device that nobody else uses.
 
-**Sessions**, in the user menu at the bottom of the sidebar, lists where you
+**Account**, in the user menu at the bottom of the sidebar, lists where you
 are logged in: the browser, and the address it logged in from. **Log out other
-sessions** ends all of them but the one you are using.
+sessions** ends all of them but the one you are using. Each user only sees
+their own sessions.
 
 The login cookie cannot be read by scripts, and the database only holds a hash
 of it. It is replaced once a day, on your next visit. If a replaced cookie is

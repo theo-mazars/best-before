@@ -9,7 +9,7 @@
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
-	import MonitorSmartphoneIcon from '@lucide/svelte/icons/monitor-smartphone';
+	import CircleUserIcon from '@lucide/svelte/icons/circle-user';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
@@ -18,7 +18,6 @@
 	import { statusLook } from '#lib/status.js';
 	import { cn } from '#lib/utils.js';
 	import Logo from './logo.svelte';
-	import SessionsDialog from './sessions-dialog.svelte';
 
 	let { session, servers }: { session: Session; servers: ServerSummary[] } = $props();
 
@@ -55,7 +54,6 @@
 		OK: 'bg-emerald-600'
 	};
 	let open = $state(true);
-	let showSessions = $state(false);
 
 	async function logout() {
 		await api('POST', '/logout').catch(() => {});
@@ -194,9 +192,13 @@
 							{/each}
 						</DropdownMenu.RadioGroup>
 						<DropdownMenu.Separator />
-						<DropdownMenu.Item onSelect={() => (showSessions = true)}>
-							<MonitorSmartphoneIcon />
-							Sessions
+						<DropdownMenu.Item>
+							{#snippet child({ props })}
+								<a href={resolve('/(app)/account')} {...props}>
+									<CircleUserIcon />
+									Account
+								</a>
+							{/snippet}
 						</DropdownMenu.Item>
 						<DropdownMenu.Item onSelect={logout}>
 							<LogOutIcon />
@@ -209,7 +211,3 @@
 	</Sidebar.Footer>
 	<Sidebar.Rail />
 </Sidebar.Root>
-
-{#if showSessions}
-	<SessionsDialog onclose={() => (showSessions = false)} />
-{/if}
