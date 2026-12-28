@@ -54,41 +54,6 @@ func readJSON(rw http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-// currentUser returns the user of the request's session, or nil if there is
-// none.
-func (w *web) currentUser(rw http.ResponseWriter, r *http.Request) (*store.User, error) {
-	c, err := r.Cookie(w.cookieName(r))
-	if err != nil {
-		return nil, nil
-	}
-	sess, err := w.store.TouchSession(r.Context(), hashToken(c.Value), w.now(), sessionIdle)
-	if errors.Is(err, store.ErrNotFound) {
-		w.clearSession(rw, r)
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &sess.User, nil
-}
-
-// apiAdmin requires a session of a user with the admin role.
-func (w *web) apiAdmin(h func(http.ResponseWriter, *http.Request, *store.User)) http.Handler {
-	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		u, err := w.currentUser(rw, r)
-		switch {
-		case err != nil:
-			w.apiFail(rw, r, err)
-		case u == nil:
-			writeError(rw, http.StatusUnauthorized, "", "Log in first.")
-		case u.Role != store.RoleAdmin:
-			writeError(rw, http.StatusForbidden, "", "This page is for administrators only.")
-		default:
-			h(rw, r, u)
-		}
-	})
-}
-
 type sessionView struct {
 	Setup       bool   `json:"setup,omitempty"`
 	Email       string `json:"email,omitempty"`
@@ -107,16 +72,16 @@ func (w *web) session(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, http.StatusOK, v)
 		return
 	}
-	u, err := w.currentUser(rw, r)
+	sess, err := w.currentSession(rw, r)
 	if err != nil {
 		w.apiFail(rw, r, err)
 		return
 	}
-	if u == nil {
+	if sess == nil {
 		writeError(rw, http.StatusUnauthorized, "", "Log in first.")
 		return
 	}
-	v.Email, v.Role, v.MinSeverity = u.Email, u.Role, u.MinSeverity
+	v.Email, v.Role, v.MinSeverity = sess.User.Email, sess.User.Role, sess.User.MinSeverity
 	writeJSON(rw, http.StatusOK, v)
 }
 
@@ -136,11 +101,12 @@ type pendingLogins struct {
 
 type pendingLogin struct {
 	userID   string
+	remember bool
 	expires  time.Time
 	attempts int
 }
 
-func (p *pendingLogins) add(userID string, now time.Time) (string, bool) {
+func (p *pendingLogins) add(userID string, remember bool, now time.Time) (string, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.m == nil {
@@ -155,23 +121,24 @@ func (p *pendingLogins) add(userID string, now time.Time) (string, bool) {
 		return "", false
 	}
 	token := rand.Text()
-	p.m[string(hashToken(token))] = &pendingLogin{userID: userID, expires: now.Add(pendingLifetime)}
+	p.m[string(hashToken(token))] = &pendingLogin{userID: userID, remember: remember, expires: now.Add(pendingLifetime)}
 	return token, true
 }
 
-// attempt counts a code attempt on a pending login and returns its user, or
-// false if there is no such login, it expired or it had too many attempts.
-func (p *pendingLogins) attempt(token string, now time.Time) (string, bool) {
+// attempt counts a code attempt on a pending login and returns its user and
+// whether to keep them logged in, or false if there is no such login, it
+// expired or it had too many attempts.
+func (p *pendingLogins) attempt(token string, now time.Time) (userID string, remember, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	k := string(hashToken(token))
 	v, ok := p.m[k]
 	if !ok || now.After(v.expires) || v.attempts >= pendingAttempts {
 		delete(p.m, k)
-		return "", false
+		return "", false, false
 	}
 	v.attempts++
-	return v.userID, true
+	return v.userID, v.remember, true
 }
 
 func (p *pendingLogins) remove(token string) {
@@ -202,7 +169,10 @@ func (w *web) setCookie(rw http.ResponseWriter, r *http.Request, name, value str
 // login checks the email and password, then waits for the authenticator code
 // in loginCode.
 func (w *web) login(rw http.ResponseWriter, r *http.Request) {
-	var in struct{ Email, Password string }
+	var in struct {
+		Email, Password string
+		Remember        bool
+	}
 	if !readJSON(rw, r, &in) {
 		return
 	}
@@ -235,7 +205,7 @@ func (w *web) login(rw http.ResponseWriter, r *http.Request) {
 		refuse("no authenticator")
 		return
 	}
-	token, ok := w.pending.add(u.ID, w.now())
+	token, ok := w.pending.add(u.ID, in.Remember, w.now())
 	if !ok {
 		refuse("too many pending logins")
 		return
@@ -260,7 +230,7 @@ func (w *web) loginCode(rw http.ResponseWriter, r *http.Request) {
 		expired("no pending login")
 		return
 	}
-	uid, ok := w.pending.attempt(c.Value, w.now())
+	uid, remember, ok := w.pending.attempt(c.Value, w.now())
 	if !ok || !w.loginIP.allow(ip) {
 		w.pending.remove(c.Value)
 		expired("pending login expired or rate limited")
@@ -287,33 +257,12 @@ func (w *web) loginCode(rw http.ResponseWriter, r *http.Request) {
 	}
 	w.pending.remove(c.Value)
 
-	token := rand.Text()
-	now := w.now()
-	if err := w.store.CreateSession(r.Context(), hashToken(token), u.ID, now, now.Add(sessionLifetime)); err != nil {
-		w.apiFail(rw, r, err)
-		return
-	}
 	w.setCookie(rw, r, w.pendingCookieName(r), "", -1)
-	w.setCookie(rw, r, w.cookieName(r), token, sessionLifetime)
-	w.log.Info("logged in", "email", u.Email, "remote", ip)
-	rw.WriteHeader(http.StatusNoContent)
-}
-
-func (w *web) endSession(rw http.ResponseWriter, r *http.Request) error {
-	if c, err := r.Cookie(w.cookieName(r)); err == nil {
-		if err := w.store.DeleteSession(r.Context(), hashToken(c.Value)); err != nil {
-			return err
-		}
-	}
-	w.clearSession(rw, r)
-	return nil
-}
-
-func (w *web) apiLogout(rw http.ResponseWriter, r *http.Request) {
-	if err := w.endSession(rw, r); err != nil {
+	if err := w.startSession(rw, r, u.ID, remember); err != nil {
 		w.apiFail(rw, r, err)
 		return
 	}
+	w.log.Info("logged in", "email", u.Email, "remote", ip)
 	rw.WriteHeader(http.StatusNoContent)
 }
 

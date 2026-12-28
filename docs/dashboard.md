@@ -152,6 +152,40 @@ bb user reset-totp --email someone@example.org        # lost authenticator
 bb user delete --email someone@example.org
 ```
 
+## Sessions
+
+Without **Keep me logged in**, a session ends when the browser closes, after
+12 hours, or after an hour without activity. With it, a session lasts 30 days,
+as long as you open the dashboard at least once every 7 days. Change these two
+limits with `session_lifetime` (up to 90 days) and `session_idle` (up to 30
+days) in the configuration; existing sessions follow the new limits after a
+restart. Only tick it on a device that nobody else uses.
+
+**Sessions**, in the user menu at the bottom of the sidebar, lists where you
+are logged in: the browser, and the address it logged in from. **Log out other
+sessions** ends all of them but the one you are using.
+
+The login cookie cannot be read by scripts, and the database only holds a hash
+of it. It is replaced once a day, on your next visit. If a replaced cookie is
+used again, two browsers have the same session: the dashboard ends it and logs
+a warning.
+
+```
+level=WARN msg="session ended: a replaced login cookie was used again, so it was probably stolen" email=… session=… remote=…
+```
+
+If you see this, log out your other sessions, reset the password, and find out
+how the cookie could have been copied. Restoring a browser profile from a
+backup can also cause it. A stolen cookie is only noticed once both browsers
+have used the session after a replacement; until then, it works like yours,
+until the session expires at the latest.
+
+Over plain `http://`, anyone on the network path can read the cookie, and a
+session that lasts 30 days is worth more to them. Prefer HTTPS, or leave
+**Keep me logged in** unticked.
+
+Updating from a version without this feature ends every session once.
+
 ## Adding servers
 
 In the dashboard, **Agents › Add server** shows a one-time command to run on

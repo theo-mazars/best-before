@@ -89,13 +89,13 @@ func TestMinSeverity(t *testing.T) {
 	now := time.Now()
 	u, _ := s.CreateUser(ctx, "theo@example.org", "x", RoleAdmin, nil, now)
 	tok := []byte(strings.Repeat("t", 32))
-	s.CreateSession(ctx, tok, u.ID, now, now.Add(time.Hour))
+	s.CreateSession(ctx, NewSession{TokenHash: tok, UserID: u.ID}, now)
 
 	if err := s.SetMinSeverity(ctx, u.ID, "high"); err != nil {
 		t.Fatal(err)
 	}
 	// The user stays logged in.
-	sess, err := s.TouchSession(ctx, tok, now, time.Hour)
+	sess, err := s.TouchSession(ctx, tok, hash(100), now, testPolicy)
 	if err != nil || sess.User.MinSeverity != "high" {
 		t.Errorf("session: %+v %v", sess, err)
 	}

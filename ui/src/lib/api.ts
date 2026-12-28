@@ -30,6 +30,16 @@ export type Session = {
 	setup?: boolean;
 };
 
+export type ActiveSession = {
+	id: string;
+	current: boolean;
+	createdAt: string;
+	lastSeenAt: string;
+	expiresAt: string;
+	ip: string;
+	browser: string;
+};
+
 export type SeverityCount = { open: number; muted: number };
 
 export const stripSeverities = ['critical', 'high', 'medium', 'low', 'unknown'] as const;

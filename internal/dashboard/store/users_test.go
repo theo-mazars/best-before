@@ -48,38 +48,39 @@ func TestSessions(t *testing.T) {
 	now := time.Now()
 	u, _ := s.CreateUser(ctx, "theo@example.org", "x", RoleAdmin, nil, now)
 	token := bytes.Repeat([]byte{7}, 32)
-	idle := time.Hour
 
-	if err := s.CreateSession(ctx, token, u.ID, now, now.Add(12*time.Hour)); err != nil {
+	if err := s.CreateSession(ctx, NewSession{TokenHash: token, UserID: u.ID}, now); err != nil {
 		t.Fatal(err)
 	}
-	sess, err := s.TouchSession(ctx, token, now.Add(30*time.Minute), idle)
+	sess, err := s.TouchSession(ctx, token, hash(100), now.Add(30*time.Minute), testPolicy)
 	if err != nil || sess.User.ID != u.ID {
 		t.Fatalf("session: %+v, %v", sess, err)
 	}
 	// Activity at 30 minutes keeps it alive at 80 minutes.
-	if _, err := s.TouchSession(ctx, token, now.Add(80*time.Minute), idle); err != nil {
+	if _, err := s.TouchSession(ctx, token, hash(100), now.Add(80*time.Minute), testPolicy); err != nil {
 		t.Errorf("active session expired: %v", err)
 	}
-	if _, err := s.TouchSession(ctx, token, now.Add(3*time.Hour), idle); !errors.Is(err, ErrNotFound) {
+	if _, err := s.TouchSession(ctx, token, hash(100), now.Add(3*time.Hour), testPolicy); !errors.Is(err, ErrNotFound) {
 		t.Errorf("idle session still valid: %v", err)
 	}
 
 	other := bytes.Repeat([]byte{8}, 32)
-	s.CreateSession(ctx, other, u.ID, now, now.Add(time.Hour))
-	for i := 1; i <= 2; i++ {
-		s.TouchSession(ctx, other, now.Add(time.Duration(i)*25*time.Minute), idle)
+	s.CreateSession(ctx, NewSession{TokenHash: other, UserID: u.ID}, now)
+	for i := 1; i < 24; i++ {
+		if _, err := s.TouchSession(ctx, other, hash(100), now.Add(time.Duration(i)*30*time.Minute), testPolicy); err != nil {
+			t.Fatalf("after %d half-hours: %v", i, err)
+		}
 	}
-	if _, err := s.TouchSession(ctx, other, now.Add(61*time.Minute), idle); !errors.Is(err, ErrNotFound) {
+	if _, err := s.TouchSession(ctx, other, hash(100), now.Add(12*time.Hour), testPolicy); !errors.Is(err, ErrNotFound) {
 		t.Errorf("session past its absolute expiry still valid: %v", err)
 	}
 
 	third := bytes.Repeat([]byte{9}, 32)
-	s.CreateSession(ctx, third, u.ID, now, now.Add(time.Hour))
+	s.CreateSession(ctx, NewSession{TokenHash: third, UserID: u.ID}, now)
 	if err := s.DeleteSession(ctx, third); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.TouchSession(ctx, third, now, idle); !errors.Is(err, ErrNotFound) {
+	if _, err := s.TouchSession(ctx, third, hash(100), now, testPolicy); !errors.Is(err, ErrNotFound) {
 		t.Errorf("deleted session still valid: %v", err)
 	}
 }
@@ -97,11 +98,11 @@ func TestUserChangesEndSessions(t *testing.T) {
 		"totp":     func() error { return s.SetTOTP(ctx, other.ID, bytes.Repeat([]byte{2}, 20), 5) },
 	} {
 		token := bytes.Repeat([]byte{byte(len(name))}, 32)
-		s.CreateSession(ctx, token, other.ID, now, now.Add(time.Hour))
+		s.CreateSession(ctx, NewSession{TokenHash: token, UserID: other.ID}, now)
 		if err := change(); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if _, err := s.TouchSession(ctx, token, now, time.Hour); !errors.Is(err, ErrNotFound) {
+		if _, err := s.TouchSession(ctx, token, hash(100), now, testPolicy); !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s change left the session valid: %v", name, err)
 		}
 	}

@@ -34,11 +34,6 @@ type User struct {
 	CreatedAt   time.Time
 }
 
-type Session struct {
-	User      User
-	ExpiresAt time.Time
-}
-
 const (
 	insertUser = `INSERT INTO users (id, email, password_hash, totp_secret, role, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)`
@@ -53,18 +48,8 @@ const (
 	updateMinSeverity = `UPDATE users SET min_severity = ? WHERE id = ?`
 	updateTOTP        = `UPDATE users SET totp_secret = ?, totp_last_step = ? WHERE id = ?`
 	deleteUser        = `DELETE FROM users WHERE id = ?`
-	deleteUserSession = `DELETE FROM sessions WHERE user_id = ?`
 	// One statement, so the same code cannot pass twice concurrently.
 	useTOTPStep = `UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?`
-
-	insertSession = `INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at)
-		VALUES (?, ?, ?, ?, ?)`
-	// The idle timeout is checked against last_seen_at; expires_at is absolute.
-	touchSession = `UPDATE sessions SET last_seen_at = ?
-		WHERE token_hash = ? AND expires_at > ? AND last_seen_at > ?
-		RETURNING user_id, expires_at`
-	deleteSession         = `DELETE FROM sessions WHERE token_hash = ?`
-	deleteExpiredSessions = `DELETE FROM sessions WHERE expires_at <= ? OR last_seen_at <= ?`
 )
 
 func (s *Store) CreateUser(ctx context.Context, email, passwordHash, role string, totpSecret []byte, now time.Time) (*User, error) {
@@ -124,40 +109,6 @@ func (s *Store) UseTOTPStep(ctx context.Context, userID string, step uint64) err
 		return ErrTOTPReplayed
 	}
 	return nil
-}
-
-func (s *Store) CreateSession(ctx context.Context, tokenHash []byte, userID string, now, expires time.Time) error {
-	_, err := s.db.ExecContext(ctx, insertSession, tokenHash, userID, unix(now), unix(now), unix(expires))
-	return err
-}
-
-// TouchSession returns the session's user if the session is neither expired
-// nor idle for longer than idle, and records the activity.
-func (s *Store) TouchSession(ctx context.Context, tokenHash []byte, now time.Time, idle time.Duration) (*Session, error) {
-	var userID string
-	var expires int64
-	err := s.db.QueryRowContext(ctx, touchSession, unix(now), tokenHash, unix(now), unix(now.Add(-idle))).Scan(&userID, &expires)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	u, err := s.UserByID(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	return &Session{User: *u, ExpiresAt: time.Unix(expires, 0).UTC()}, nil
-}
-
-func (s *Store) DeleteSession(ctx context.Context, tokenHash []byte) error {
-	_, err := s.db.ExecContext(ctx, deleteSession, tokenHash)
-	return err
-}
-
-func (s *Store) DeleteExpiredSessions(ctx context.Context, now time.Time, idle time.Duration) error {
-	_, err := s.db.ExecContext(ctx, deleteExpiredSessions, unix(now), unix(now.Add(-idle)))
-	return err
 }
 
 func (s *Store) Users(ctx context.Context) ([]User, error) {
@@ -235,7 +186,7 @@ func (s *Store) changeUser(ctx context.Context, id string, removesAdmin bool, ch
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
-		_, err = tx.ExecContext(ctx, deleteUserSession, id)
+		_, err = tx.ExecContext(ctx, deleteUserSessions, id)
 		return err
 	})
 }
