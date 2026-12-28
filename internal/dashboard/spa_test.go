@@ -27,7 +27,7 @@ func TestSPA(t *testing.T) {
 	}
 
 	styles, err := fixedStyles(tw.w.spa.files)
-	if err != nil || !strings.Contains(csp, "style-src 'self'"+styles+";") {
+	if err != nil || !strings.Contains(csp, "style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='"+styles+";") {
 		t.Errorf("fixed styles not allowed by the CSP: %q, %v", csp, err)
 	}
 	if strings.Contains(csp, "style-src-attr") && !strings.Contains(csp, "style-src-attr 'unsafe-hashes' 'sha256-") {
