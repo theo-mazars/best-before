@@ -39,11 +39,9 @@
 				<Tooltip.Trigger class="p-2 text-muted-foreground" aria-label="Vulnerability database">
 					<DatabaseIcon class="size-4" />
 				</Tooltip.Trigger>
-				<Tooltip.Content
-					>Vulnerability database built {timeAgo(db.built, clock.now)} · {formatUTC(
-						db.built
-					)}</Tooltip.Content
-				>
+				<Tooltip.Content>
+					Vulnerability database built {timeAgo(db.built, clock.now)} · {formatUTC(db.built)}
+				</Tooltip.Content>
 			</Tooltip.Root>
 		{/if}
 	{/snippet}

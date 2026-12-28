@@ -239,9 +239,9 @@
 							{#if a.revokedAt}
 								{a.hostname}
 							{:else}
-								<a href={resolve('/(app)/servers/[id]', { id: a.id })} class="hover:underline"
-									>{a.hostname}</a
-								>
+								<a href={resolve('/(app)/servers/[id]', { id: a.id })} class="hover:underline">
+									{a.hostname}
+								</a>
 							{/if}
 						</Table.Cell>
 						<Table.Cell><StatusBadge status={a.status} look={agentLook(a.status)} /></Table.Cell>
@@ -294,9 +294,9 @@
 
 	{#if pageCount > 1}
 		<div class="flex items-center justify-end gap-2">
-			<span class="text-sm text-muted-foreground tabular-nums"
-				>Page {pageIndex + 1} of {pageCount}</span
-			>
+			<span class="text-sm text-muted-foreground tabular-nums">
+				Page {pageIndex + 1} of {pageCount}
+			</span>
 			<Button variant="outline" size="sm" disabled={pageIndex === 0} onclick={() => pageIndex--}>
 				Previous
 			</Button>

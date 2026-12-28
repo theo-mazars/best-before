@@ -44,9 +44,9 @@
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-			<AlertDialog.Action variant="destructive" disabled={deleting} onclick={remove}
-				>Delete</AlertDialog.Action
-			>
+			<AlertDialog.Action variant="destructive" disabled={deleting} onclick={remove}>
+				Delete
+			</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>

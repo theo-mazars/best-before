@@ -49,8 +49,10 @@
 							{#if u.security}
 								<Badge
 									variant="outline"
-									class="border-amber-500/40 text-amber-800 dark:text-amber-400">Security</Badge
+									class="border-amber-500/40 text-amber-800 dark:text-amber-400"
 								>
+									Security
+								</Badge>
 							{/if}
 						</Table.Cell>
 					</Table.Row>

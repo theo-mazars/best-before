@@ -29,6 +29,9 @@ var (
 	inlineStyle  = regexp.MustCompile(`style="([^"]*)"`)
 )
 
+// emptyStyle is the hash of an empty <style> element.
+var emptyStyle = cspHash(nil)
+
 func cspHash(b []byte) string {
 	h := sha256.Sum256(b)
 	return "'sha256-" + base64.StdEncoding.EncodeToString(h[:]) + "'"
@@ -54,7 +57,10 @@ func newSPA() (*spa, error) {
 	if err != nil {
 		return nil, err
 	}
-	csp := "default-src 'none'; script-src " + scripts + "; style-src 'self'" + styles + "; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+	// bits-ui's PIN input (the login code) adds an empty <style> element,
+	// then fills it through the CSSOM, which the CSP does not restrict:
+	// allow that empty element, and nothing else, by its hash.
+	csp := "default-src 'none'; script-src " + scripts + "; style-src 'self' " + emptyStyle + styles + "; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 	return &spa{files: files, index: index, csp: csp}, nil
 }
 

@@ -17,7 +17,7 @@
 set -eu
 
 # Pinned by digest. `make check-pins` reports when the tag has a newer build.
-UBUNTU_IMAGE="ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852"
+UBUNTU_IMAGE="ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09"
 
 die() {
 	echo "dry-run: $*" >&2

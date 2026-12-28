@@ -138,9 +138,9 @@
 						<ListFilterIcon />
 						Severity
 						{#if filter.severities.length}
-							<span class="rounded-sm bg-muted px-1 text-xs tabular-nums"
-								>{filter.severities.length}</span
-							>
+							<span class="rounded-sm bg-muted px-1 text-xs tabular-nums">
+								{filter.severities.length}
+							</span>
 						{/if}
 					</Button>
 				{/snippet}
@@ -214,7 +214,7 @@
 			</Table.Header>
 			<Table.Body>
 				{#each pageRows as p (key(p))}
-					{@const open = expanded.has(key(p))}
+					{const open = $derived(expanded.has(key(p)))}
 					<Table.Row
 						class={cn('cursor-pointer', p.muted && 'text-muted-foreground', open && 'border-b-0')}
 						onclick={() => toggle(p)}
@@ -236,9 +236,9 @@
 							<span class="ml-1 text-xs text-muted-foreground">{p.version}</span>
 							{#if p.kind === 'software'}
 								<Tooltip.Root>
-									<Tooltip.Trigger class="ml-1 text-xs text-muted-foreground"
-										>by version</Tooltip.Trigger
-									>
+									<Tooltip.Trigger class="ml-1 text-xs text-muted-foreground">
+										by version
+									</Tooltip.Trigger>
 									<Tooltip.Content>Matched from the image's version variable</Tooltip.Content>
 								</Tooltip.Root>
 							{/if}
@@ -254,11 +254,12 @@
 						<Table.Cell class="font-mono text-xs">
 							{#if p.reboot}
 								<Tooltip.Root>
-									<Tooltip.Trigger class="font-sans font-medium text-amber-700 dark:text-amber-400"
-										>Reboot</Tooltip.Trigger
-									>
-									<Tooltip.Content>Kernel {p.reboot} is installed: reboot to run it</Tooltip.Content
-									>
+									<Tooltip.Trigger class="font-sans font-medium text-amber-700 dark:text-amber-400">
+										Reboot
+									</Tooltip.Trigger>
+									<Tooltip.Content>
+										Kernel {p.reboot} is installed: reboot to run it
+									</Tooltip.Content>
 								</Tooltip.Root>
 							{:else}
 								{p.updateTo || '—'}
@@ -286,9 +287,9 @@
 
 	{#if pageCount > 1}
 		<div class="flex items-center justify-end gap-2">
-			<span class="text-sm text-muted-foreground tabular-nums"
-				>Page {pageIndex + 1} of {pageCount}</span
-			>
+			<span class="text-sm text-muted-foreground tabular-nums">
+				Page {pageIndex + 1} of {pageCount}
+			</span>
 			<Button variant="outline" size="sm" disabled={pageIndex === 0} onclick={() => pageIndex--}>
 				Previous
 			</Button>
@@ -305,8 +306,8 @@
 </div>
 
 {#snippet cves(p: PackageRow)}
-	{@const cvePageIndex = cvePage(p)}
-	{@const first = cvePageIndex * cvePageSize}
+	{const cvePageIndex = $derived(cvePage(p))}
+	{const first = $derived(cvePageIndex * cvePageSize)}
 	<Table.Root class="text-xs">
 		<Table.Header>
 			<Table.Row class="hover:bg-transparent">
@@ -321,8 +322,8 @@
 		</Table.Header>
 		<Table.Body>
 			{#each p.cves.slice(first, first + cvePageSize) as c (c.id)}
-				{@const sev = severityLook(c.severity)}
-				{@const state = stateLooks[c.state]}
+				{const sev = $derived(severityLook(c.severity))}
+				{const state = $derived(stateLooks[c.state])}
 				<Table.Row class="hover:bg-transparent">
 					<Table.Cell class="py-1">
 						<span class="flex items-center gap-1.5">
@@ -334,8 +335,9 @@
 									rel="noreferrer"
 									class="inline-flex items-center gap-1 font-medium text-primary underline decoration-muted-foreground/40 underline-offset-4 hover:decoration-foreground"
 									aria-label="{c.id} (opens in a new tab)"
-									>{c.id}<ExternalLinkIcon class="size-3 text-muted-foreground" /></a
 								>
+									{c.id}<ExternalLinkIcon class="size-3 text-muted-foreground" />
+								</a>
 								<!-- eslint-enable svelte/no-navigation-without-resolve -->
 							{:else}
 								<span class="font-medium">{c.id}</span>
@@ -351,9 +353,9 @@
 					<Table.Cell class="max-w-48 truncate py-1 font-mono">
 						{c.fixVersions.length ? c.fixVersions.join(', ') : '—'}
 					</Table.Cell>
-					<Table.Cell class="py-1 text-muted-foreground"
-						><TimeAgo time={c.firstSeenAt} /></Table.Cell
-					>
+					<Table.Cell class="py-1 text-muted-foreground">
+						<TimeAgo time={c.firstSeenAt} />
+					</Table.Cell>
 					<Table.Cell class="py-1">
 						{#if c.risk}
 							<Tooltip.Root>

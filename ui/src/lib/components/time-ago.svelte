@@ -9,9 +9,9 @@
 {#if time}
 	<Tooltip.Root>
 		<Tooltip.Trigger class="cursor-default">{timeAgo(time, clock.now)}</Tooltip.Trigger>
-		<Tooltip.Content class="tabular-nums"
-			>{formatUTC(time)}{#if detail}&nbsp;· {detail}{/if}</Tooltip.Content
-		>
+		<Tooltip.Content class="tabular-nums">
+			{formatUTC(time)}{#if detail}&nbsp;· {detail}{/if}
+		</Tooltip.Content>
 	</Tooltip.Root>
 {:else}
 	—

@@ -39,7 +39,7 @@ func testReport() *report.Report {
 		Host: report.Host{
 			OS: report.OS{ID: "ubuntu", VersionID: "24.04"},
 			APT: report.APT{Installed: []report.InstalledPackage{
-				{Name: "libssl3t64", Version: "3.0.13-0ubuntu3.5", Source: "openssl", SourceVersion: "3.0.13-0ubuntu3.5"},
+				{Name: "libssl3t64", Version: "3.0.13-0ubuntu3.5", Architecture: "amd64", Source: "openssl", SourceVersion: "3.0.13-0ubuntu3.5"},
 				{Name: "bash", Version: "5.2.21-2ubuntu4", Source: "bash", SourceVersion: "5.2.21-2ubuntu4"},
 			}},
 		},
@@ -69,6 +69,9 @@ func TestTargets(t *testing.T) {
 	ssl := host.packages[0]
 	if ssl.Upstreams[0].Name != "openssl" || ssl.Distro == nil {
 		t.Errorf("libssl3t64 must be matched through its source package: %+v", ssl)
+	}
+	if ssl.Arch != "amd64" {
+		t.Errorf("libssl3t64 must keep its architecture: %q", ssl.Arch)
 	}
 	if bash := host.packages[1]; len(bash.Upstreams) != 0 {
 		t.Errorf("bash is its own source: %+v", bash.Upstreams)

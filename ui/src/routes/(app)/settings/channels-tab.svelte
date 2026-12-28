@@ -72,9 +72,9 @@
 {/snippet}
 
 {#snippet yes(on: boolean)}
-	{#if on}<CheckIcon class="size-4" aria-label="Yes" />{:else}<span class="text-muted-foreground"
-			>–</span
-		>{/if}
+	{#if on}<CheckIcon class="size-4" aria-label="Yes" />{:else}<span class="text-muted-foreground">
+			–
+		</span>{/if}
 {/snippet}
 
 <div class="flex flex-col gap-3">
@@ -110,9 +110,9 @@
 					<Table.Row>
 						<Table.Cell class="font-medium">
 							<div class="flex items-center gap-2">
-								<button type="button" class="hover:underline" onclick={() => edit(c)}
-									>{c.name}</button
-								>
+								<button type="button" class="hover:underline" onclick={() => edit(c)}>
+									{c.name}
+								</button>
 								{#if c.problem}
 									<Tooltip.Root>
 										<Tooltip.Trigger>
