@@ -119,7 +119,5 @@ those below. Each is accepted because no fixed version exists and the
 vulnerable code cannot be reached; remove it from here and from
 `scripts/audit.sh` once a fix is released, and add any new one to both.
 
-| ID | Package | Why it is accepted |
-|---|---|---|
-| [GHSA-gcqx-w48m-w2h4](https://github.com/advisories/GHSA-gcqx-w48m-w2h4) | `deepmerge` 4.3.1 (npm), through `@sveltejs/vite-plugin-svelte` | Prototype poisoning when merging attacker-controlled objects. The Svelte plugin only uses it while the web interface is built, to merge our own configuration; it is not in the interface the browser loads. Accepted on 2026-11-12. |
-| [GO-2026-6905](https://pkg.go.dev/vuln/GO-2026-6905) | `github.com/blakesmith/ar` (Go), through Syft | A crafted `ar` archive (such as a `.deb`) panics the reader. The dashboard imports it through Syft and Grype but never calls it; the Syft that releases are built with only reads our own binaries and `ui/package-lock.json`. Accepted on 2026-11-12. |
+None at the moment. When one is accepted, list it here in a table with its ID, the
+package it comes through, why it cannot be reached and the date.

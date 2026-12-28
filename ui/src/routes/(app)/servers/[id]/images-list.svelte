@@ -34,8 +34,9 @@
 							{img.containers.length === 1 ? 'container' : 'containers'}
 						</span>
 						{#if img.notChecked}
-							<span class="text-xs font-normal text-amber-700 dark:text-amber-400">Not checked</span
-							>
+							<span class="text-xs font-normal text-amber-700 dark:text-amber-400">
+								Not checked
+							</span>
 						{:else if img.nothingChecked}
 							<span class="text-xs font-normal text-muted-foreground">Nothing to check</span>
 						{/if}

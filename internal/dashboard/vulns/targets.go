@@ -110,7 +110,9 @@ func (t *target) addPackages(manager string, pkgs []report.InstalledPackage) {
 		return
 	}
 	for _, p := range pkgs {
-		gp := pkg.Package{Name: p.Name, Version: p.Version, Type: typ, Distro: t.context.Distro}
+		// The architecture tells apart advisories published per architecture,
+		// as Grype does for the packages it catalogues itself.
+		gp := pkg.Package{Name: p.Name, Version: p.Version, Type: typ, Arch: p.Architecture, Distro: t.context.Distro}
 		// Security data is mostly published per source package.
 		if p.Source != "" && (p.Source != p.Name || p.SourceVersion != p.Version) {
 			gp.Upstreams = []pkg.UpstreamPackage{{Name: p.Source, Version: p.SourceVersion}}
@@ -149,7 +151,7 @@ func (t *target) addSoftware(vars []report.VersionVariable) {
 // epoch, also applied to the source package, and the module stream, which
 // decides which advisories apply on RHEL 8 and 9.
 func rpmMetadata(p report.InstalledPackage) pkg.RpmMetadata {
-	m := pkg.RpmMetadata{Arch: p.Architecture}
+	var m pkg.RpmMetadata
 	if e, _, ok := strings.Cut(p.Version, ":"); ok {
 		if n, err := strconv.Atoi(e); err == nil {
 			m.Epoch = &n

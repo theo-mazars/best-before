@@ -22,9 +22,9 @@
 					>
 						<TriangleAlertIcon class="size-3.5" />
 					</Tooltip.Trigger>
-					<Tooltip.Content class="max-w-64"
-						>Works once. Treat it as a password until used.</Tooltip.Content
-					>
+					<Tooltip.Content class="max-w-64">
+						Works once. Treat it as a password until used.
+					</Tooltip.Content>
 				</Tooltip.Root>
 			</Dialog.Description>
 		</Dialog.Header>

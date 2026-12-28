@@ -11,8 +11,9 @@ keeps everything in a single volume.
 ## Image
 
 No image is published: you build it from the release's source, which takes a
-few minutes and needs only Docker. The Dockerfile compiles the dashboard in a
-pinned Go image and copies it alone into a minimal, non-root base image.
+few minutes and needs only Docker. The Dockerfile builds the web interface in
+a pinned Node image, compiles the dashboard with it embedded in a pinned Go
+image, and copies the dashboard alone into a minimal, non-root base image.
 
 Download the release's `best-before-<version>.tar.gz`, `SHA256SUMS` and
 `SHA256SUMS.sigstore.json`, and check them as described in
@@ -25,9 +26,10 @@ cd best-before-v0.1.0
 docker build -f packaging/docker/Dockerfile --build-arg VERSION=v0.1.0 -t bestbefore:v0.1.0 .
 ```
 
-`best-before-v0.1.0.dashboard.spdx.json`, in the release, lists every module
-compiled into the dashboard. From a git checkout, `make image` does the same
-build, with the version from git.
+In the release, `best-before-v0.1.0.dashboard.spdx.json` lists every Go
+module compiled into the dashboard, and `best-before-v0.1.0.ui.spdx.json` the
+npm packages its web interface bundles. From a git checkout, `make image` does
+the same build, with the version from git.
 
 ### On Dokploy
 
@@ -331,7 +333,7 @@ out the vulnerability database: it is large, and downloaded again if missing.
 ```sh
 docker stop bestbefore
 docker run --rm -v bestbefore-data:/data:ro -v "$PWD:/backup" \
-  ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5 \
+  ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
   tar -czf /backup/bestbefore-backup.tar.gz --exclude=./vulnerability-db -C /data .
 docker start bestbefore
 ```

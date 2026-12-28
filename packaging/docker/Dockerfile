@@ -5,7 +5,7 @@
 #
 # See docs/dashboard.md for building it from a release.
 
-FROM node:24.16.0-alpine3.24@sha256:21f403ab171f2dc89bad4dd69d7721bfd15f084ccb46cdd225f31f2bc59b5c9a AS ui
+FROM node:24.24.0-alpine3.25@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS ui
 
 WORKDIR /src/ui
 COPY ui/package.json ui/package-lock.json ui/.npmrc ./
@@ -14,7 +14,7 @@ COPY ui ./
 ARG VERSION=dev
 RUN VERSION=${VERSION} npm run build
 
-FROM golang:1.26.11-alpine3.24@sha256:ae52b5bc6ed045a9ed26ab03dc19327a802a9cc9aa8b27ed57f5c6b60579b0bb AS build
+FROM golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -30,7 +30,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
 	&& mkdir -p /out/var/lib/bestbefore \
 	&& chmod 0700 /out/var/lib/bestbefore
 
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:25ac8f0c3b2334a9eb05452266bd4697864a8c8ef0ef71e5e6480d7f92868329
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="Best Before dashboard" \

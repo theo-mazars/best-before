@@ -16,8 +16,8 @@
 
 <div class="flex w-fit gap-px overflow-hidden rounded-md">
 	{#each stripSeverities as sev (sev)}
-		{@const c = counts[sev]}
-		{@const box = boxes[sev]}
+		{const c = $derived(counts[sev])}
+		{const box = $derived(boxes[sev])}
 		<Tooltip.Root>
 			<Tooltip.Trigger
 				class={cn(

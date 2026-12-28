@@ -52,8 +52,5 @@
 	"imports": {
 		"#lib": "./src/lib/index.js",
 		"#lib/*": "./src/lib/*"
-	},
-	"overrides": {
-		"minimatch": "^11.0.8"
 	}
 }

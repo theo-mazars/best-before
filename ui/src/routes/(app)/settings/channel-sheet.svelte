@@ -140,7 +140,7 @@
 						{#if field === 'name'}<Field.Error>{error}</Field.Error>{/if}
 					</Field.Field>
 					{#each start.type.fields as f (f.name)}
-						{@const id = `channel-${f.name}`}
+						{const id = $derived(`channel-${f.name}`)}
 						<Field.Field>
 							<Field.Label for={id}>
 								{f.label}{#if f.required}{@render star()}{/if}{#if f.help}<Hint
@@ -175,13 +175,13 @@
 										bind:value={secrets[f.name]}
 									/>
 									{#if isSaved(f)}
-										<Button variant="ghost" size="sm" class="h-9" onclick={() => replace(f, false)}
-											>Cancel</Button
-										>
+										<Button variant="ghost" size="sm" class="h-9" onclick={() => replace(f, false)}>
+											Cancel
+										</Button>
 									{/if}
 								</div>
 							{:else}
-								{@const removed = removing.includes(f.name)}
+								{const removed = $derived(removing.includes(f.name))}
 								<div class="flex gap-2">
 									<Input
 										{id}
@@ -194,19 +194,28 @@
 											variant="ghost"
 											size="sm"
 											class="h-9"
-											onclick={() => (removing = toggle(removing, f.name, false))}>Undo</Button
+											onclick={() => (removing = toggle(removing, f.name, false))}
 										>
+											Undo
+										</Button>
 									{:else}
-										<Button variant="outline" size="sm" class="h-9" onclick={() => replace(f, true)}
-											>Replace</Button
+										<Button
+											variant="outline"
+											size="sm"
+											class="h-9"
+											onclick={() => replace(f, true)}
 										>
+											Replace
+										</Button>
 										{#if !f.required}
 											<Button
 												variant="ghost"
 												size="sm"
 												class="h-9"
-												onclick={() => (removing = toggle(removing, f.name, true))}>Remove</Button
+												onclick={() => (removing = toggle(removing, f.name, true))}
 											>
+												Remove
+											</Button>
 										{/if}
 									{/if}
 								</div>

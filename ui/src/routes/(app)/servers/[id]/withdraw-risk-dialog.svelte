@@ -50,9 +50,9 @@
 			<AlertDialog.Description>
 				<span class="flex flex-wrap items-center gap-2">
 					<WhereLabel where={pkg.where} />
-					<span
-						>{covered.map((p) => `${p.package} ${p.version}`).join(', ')} · it counts again at once.</span
-					>
+					<span>
+						{covered.map((p) => `${p.package} ${p.version}`).join(', ')} · it counts again at once.
+					</span>
 				</span>
 			</AlertDialog.Description>
 		</AlertDialog.Header>

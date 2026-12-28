@@ -139,9 +139,9 @@
 						<ListFilterIcon />
 						Status
 						{#if shownStatuses.length}
-							<span class="rounded-sm bg-muted px-1 text-xs tabular-nums"
-								>{shownStatuses.length}</span
-							>
+							<span class="rounded-sm bg-muted px-1 text-xs tabular-nums">
+								{shownStatuses.length}
+							</span>
 						{/if}
 					</Button>
 				{/snippet}
@@ -209,9 +209,9 @@
 					<Table.Row class={s.problems.length ? 'border-b-0' : undefined}>
 						<Table.Cell><StatusBadge status={s.status} /></Table.Cell>
 						<Table.Cell class="font-medium">
-							<a href={resolve('/(app)/servers/[id]', { id: s.id })} class="hover:underline"
-								>{s.hostname}</a
-							>
+							<a href={resolve('/(app)/servers/[id]', { id: s.id })} class="hover:underline">
+								{s.hostname}
+							</a>
 						</Table.Cell>
 						<Table.Cell class="text-muted-foreground">{worstIssue(s)}</Table.Cell>
 						<Table.Cell><SeverityStrip counts={s.severities} /></Table.Cell>
@@ -261,9 +261,9 @@
 
 	{#if pageCount > 1}
 		<div class="flex items-center justify-end gap-2">
-			<span class="text-sm text-muted-foreground tabular-nums"
-				>Page {pageIndex + 1} of {pageCount}</span
-			>
+			<span class="text-sm text-muted-foreground tabular-nums">
+				Page {pageIndex + 1} of {pageCount}
+			</span>
 			<Button variant="outline" size="sm" disabled={pageIndex === 0} onclick={() => pageIndex--}>
 				Previous
 			</Button>

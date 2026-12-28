@@ -11,10 +11,19 @@
 # and do not fail it; any other finding does.
 set -eu
 
-accepted_go="GO-2026-6905"
-accepted_npm="GHSA-gcqx-w48m-w2h4"
+accepted_go=""
+accepted_npm=""
 
 cd "$(dirname "$0")/.."
+
+# govulncheck asks the go command on PATH for the Go version to read the
+# standard library with. When that go is older than the toolchain go.mod
+# selects, the standard library fails to load: put the selected one first.
+goroot=$(go env GOROOT)
+PATH=$goroot/bin:$PATH
+unset GOROOT
+export PATH
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failed=0

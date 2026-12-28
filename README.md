@@ -89,10 +89,11 @@ Run `make check-pins` when you start working on a change, and commit any update 
 |---|---|
 | `cmd/` | Entry points of `bestbefore-agent` and `bestbefore` |
 | `internal/agent/` | Agent: enrolment, sending reports; `host/` and `docker/` collect, `pkgdb/` reads package databases (dpkg, apk, RPM) |
-| `internal/dashboard/` | Dashboard: report ingestion, web UI, users; `store/` holds the SQLite schema, `vulns/` matches inventories with Grype |
+| `internal/dashboard/` | Dashboard: report ingestion, the JSON API behind the web interface, users; `store/` holds the SQLite schema, `vulns/` matches inventories with Grype, `notify/` sends alerts and the digest, `webui/` embeds the built interface |
 | `internal/protocol/` | How agents and the dashboard trust each other: keys, enrolment codes, signed messages |
 | `internal/report/` | Report schema shared by both |
 | `internal/config/` | The `key = value` configuration format |
+| `ui/` | The dashboard's web interface (SvelteKit), built into `internal/dashboard/webui/dist` |
 | `packaging/` | Dashboard image, agent package and systemd units, Docker socket proxy |
 | `docs/` | Guides for operators |
 | `scripts/` | Development and release scripts |

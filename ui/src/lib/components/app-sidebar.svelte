@@ -99,7 +99,7 @@
 							<Collapsible.Content>
 								<Sidebar.MenuSub>
 									{#each servers.slice(0, quick) as s (s.id)}
-										{@const href = resolve('/(app)/servers/[id]', { id: s.id })}
+										{const href = $derived(resolve('/(app)/servers/[id]', { id: s.id }))}
 										<Sidebar.MenuSubItem>
 											<Sidebar.MenuSubButton isActive={page.url.pathname === href}>
 												{#snippet child({ props })}

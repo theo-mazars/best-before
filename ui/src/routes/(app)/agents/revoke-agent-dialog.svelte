@@ -53,8 +53,10 @@
 					type="submit"
 					variant="destructive"
 					disabled={!confirmed || saving}
-					onclick={revoke}>Revoke</AlertDialog.Action
+					onclick={revoke}
 				>
+					Revoke
+				</AlertDialog.Action>
 			</AlertDialog.Footer>
 		</form>
 	</AlertDialog.Content>

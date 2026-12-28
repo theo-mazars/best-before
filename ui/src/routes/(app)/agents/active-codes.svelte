@@ -52,8 +52,10 @@
 						size="sm"
 						class="ml-auto h-7"
 						disabled={revoking === c.id}
-						onclick={() => revoke(c)}>Revoke</Button
+						onclick={() => revoke(c)}
 					>
+						Revoke
+					</Button>
 				</li>
 			{/each}
 		</ul>
