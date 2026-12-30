@@ -34,7 +34,7 @@ const looks: Record<string, { label: string; class: string }> = {
 };
 
 export const statusRule =
-	'Critical: a vulnerability worth an emergency alert (Settings › What is worth sending). Needs attention: security updates to install, a reboot, or gaps in the report. OK: nothing to do now.';
+	'Critical: a vulnerability worth an emergency alert (Settings › What is worth sending). Needs attention: security updates to install, a reboot, a refused report or gaps in it. OK: nothing to do now.';
 
 export function statusLook(status: string) {
 	return looks[status] ?? { label: status, class: 'border-border text-muted-foreground' };
@@ -69,6 +69,7 @@ function plural(n: number, one: string, many = one + 's') {
 
 // worstIssue sums up what most needs doing on a server, in a few words.
 export function worstIssue(s: ServerSummary): string {
+	if (s.refusedAt && s.status !== 'stale' && !s.emergencies) return 'Report refused';
 	if (s.status === 'waiting for first report') return 'Waiting for first report';
 	if (s.status === 'stale') return 'Stopped reporting';
 	if (s.emergencies) return `${s.emergencies} to fix now`;

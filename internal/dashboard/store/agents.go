@@ -20,7 +20,21 @@ type Agent struct {
 	LastSequence   uint64
 	LastRequestID  []byte
 	LastReportAt   *time.Time
+	// RefusedAt is when the agent's latest report was refused, nil once one
+	// is accepted again; RefusedReason is one of the Refused constants.
+	RefusedAt     *time.Time
+	RefusedReason string
+	// RefusalNotifiedAt is when an alert last said so. It outlives the
+	// refusal, to limit how often a server can cause one.
+	RefusalNotifiedAt *time.Time
 }
+
+// Why a report was refused.
+const (
+	RefusedTooLarge = "too_large"
+	RefusedTooMany  = "too_many"
+	RefusedInvalid  = "invalid"
+)
 
 func (a *Agent) Revoked() bool { return a.RevokedAt != nil }
 
@@ -45,7 +59,8 @@ const (
 	insertAgent = `INSERT INTO agents (id, public_key, hostname, agent_version, enrolled_at, enrolled_from_ip)
 		VALUES (?, ?, ?, ?, ?, ?)`
 	selectAgents = `SELECT id, public_key, hostname, agent_version, enrolled_at, enrolled_from_ip,
-		revoked_at, last_sequence, last_request_id, last_report_at FROM agents`
+		revoked_at, last_sequence, last_request_id, last_report_at, refused_at, refused_reason,
+		refusal_notified_at FROM agents`
 	selectAgentByID  = selectAgents + ` WHERE id = ?`
 	selectAgentByKey = selectAgents + ` WHERE public_key = ?`
 	selectAllAgents  = selectAgents + ` ORDER BY hostname, enrolled_at`
@@ -54,10 +69,12 @@ const (
 	// One statement, so two concurrent reports cannot both be accepted. The
 	// version changes when the agent is upgraded.
 	advanceAgent = `UPDATE agents SET last_sequence = ?, last_request_id = ?, last_report_at = ?,
-		agent_version = ? WHERE id = ? AND last_sequence < ? AND revoked_at IS NULL`
+		agent_version = ?, refused_at = NULL, refused_reason = NULL WHERE id = ? AND last_sequence < ? AND revoked_at IS NULL`
 	upsertLatestReport = `INSERT INTO latest_reports (agent_id, received_at, sequence, body) VALUES (?, ?, ?, ?)
 		ON CONFLICT (agent_id) DO UPDATE SET received_at = excluded.received_at,
-		sequence = excluded.sequence, body = excluded.body`
+		sequence = excluded.sequence, body = excluded.body, match_attempts = 0`
+	refuseReport = `UPDATE agents SET refused_at = ?, refused_reason = ? WHERE id = ? AND revoked_at IS NULL
+		AND last_sequence < ?`
 	selectLatestReport = `SELECT body FROM latest_reports WHERE agent_id = ?`
 )
 
@@ -193,6 +210,13 @@ func (s *Store) RecordReport(ctx context.Context, agentID string, seq uint64, re
 	})
 }
 
+// RecordRefusal notes that the agent's report seq was refused, until another
+// is accepted.
+func (s *Store) RecordRefusal(ctx context.Context, agentID string, seq uint64, reason string, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, refuseReport, unix(now), reason, agentID, seq)
+	return err
+}
+
 func (s *Store) LatestReport(ctx context.Context, agentID string) ([]byte, error) {
 	var body string
 	err := s.db.QueryRowContext(ctx, selectLatestReport, agentID).Scan(&body)
@@ -227,9 +251,10 @@ func scanAgent(row interface{ Scan(...any) error }) (*Agent, error) {
 	var a Agent
 	var key []byte
 	var enrolled int64
-	var revoked, lastReport sql.NullInt64
+	var revoked, lastReport, refused, refusalNotified sql.NullInt64
+	var refusedReason sql.NullString
 	err := row.Scan(&a.ID, &key, &a.Hostname, &a.AgentVersion, &enrolled, &a.EnrolledFromIP,
-		&revoked, &a.LastSequence, &a.LastRequestID, &lastReport)
+		&revoked, &a.LastSequence, &a.LastRequestID, &lastReport, &refused, &refusedReason, &refusalNotified)
 	if err != nil {
 		return nil, err
 	}
@@ -237,6 +262,9 @@ func scanAgent(row interface{ Scan(...any) error }) (*Agent, error) {
 	a.EnrolledAt = time.Unix(enrolled, 0).UTC()
 	a.RevokedAt = fromUnix(revoked)
 	a.LastReportAt = fromUnix(lastReport)
+	a.RefusedAt = fromUnix(refused)
+	a.RefusedReason = refusedReason.String
+	a.RefusalNotifiedAt = fromUnix(refusalNotified)
 	return &a, nil
 }
 

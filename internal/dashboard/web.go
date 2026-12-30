@@ -189,6 +189,12 @@ func agentStatus(a *store.Agent, now time.Time, staleAfter time.Duration) string
 	switch {
 	case a.Revoked():
 		return "revoked"
+	// Refused or not, a report means that the agent is alive.
+	case a.RefusedAt != nil && now.Sub(*a.RefusedAt) <= staleAfter:
+		if a.LastReportAt == nil {
+			return "waiting"
+		}
+		return "reporting"
 	case a.LastReportAt == nil && now.Sub(a.EnrolledAt) > staleAfter:
 		return "stale"
 	case a.LastReportAt == nil:

@@ -64,6 +64,9 @@ export type ServerSummary = {
 	notChecked: number;
 	severities: Record<StripSeverity, SeverityCount>;
 	problems: string[];
+	// The latest report, if it was refused; the rest is from the last accepted.
+	refusedAt: string | null;
+	refusedReason: string;
 };
 
 export type Overview = {

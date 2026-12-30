@@ -88,6 +88,14 @@ section.
 The agent does not run `apt-get update`: it reads the package lists Ubuntu's
 `apt-daily` timer keeps current, and reports how recent they are.
 
+An image with more than 5,000 packages, or package records too large to read,
+is reported as not checked, with the reason; the rest of the report is sent as
+usual. So are the largest images when the whole report would be too large, and
+any beyond the first 200. These limits are built into the agent: the dashboard
+never sends it settings. The dashboard has
+[limits of its own](dashboard.md#limits-on-reports), and refuses reports over
+them.
+
 ## Docker
 
 The agent only ever reads from Docker. It sends exactly five requests, all
@@ -172,6 +180,9 @@ system except its state directory, and filtered system calls; systemd itself
 stops it from listening on the network. `systemd-analyze security
 bestbefore-agent.service` rates it 1.2 on a scale where lower is safer.
 
+The agent aims to use 384 MB of memory at most, and systemd stops it at 512 MB
+(`MemoryMax`), so that no image can make it take the server's memory.
+
 ```sh
 systemctl list-timers bestbefore-agent.timer    # next run
 journalctl -u bestbefore-agent                  # what happened
@@ -216,8 +227,9 @@ shows it as stale.
 ## Re-enrolling and removing
 
 To revoke an agent, open the **⋯** menu on its row on the Agents page, choose
-**Revoke** and type its hostname to confirm. The dashboard refuses its reports
-from then on. Revoked agents stay listed, hidden by the Status filter.
+**Revoke** and type its hostname to confirm, or
+[use the command line](dashboard.md#revoking-an-agent-from-the-command-line).
+The dashboard refuses its reports from then on. Revoked agents stay listed, hidden by the Status filter.
 
 To enrol a server again with a new key, revoke the old agent, then:
 

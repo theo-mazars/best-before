@@ -52,10 +52,11 @@ type AlertSettings struct {
 const (
 	AlertEmergency = "emergency"
 	AlertStale     = "stale"
+	AlertRefused   = "refused" // its latest report was refused
 )
 
-// Alert is an alert raised about a server. Vulnerability is empty for a
-// stale server.
+// Alert is an alert raised about a server. Vulnerability is empty
+// except for an emergency.
 type Alert struct {
 	AgentID       string
 	Kind          string
@@ -89,8 +90,9 @@ const (
 		ORDER BY agent_id, kind, vulnerability`
 	insertAlert = `INSERT INTO alerts (agent_id, kind, vulnerability, raised_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT DO NOTHING`
-	updateAlertNotified = `UPDATE alerts SET notified_at = ? WHERE agent_id = ? AND kind = ? AND vulnerability = ?`
-	deleteAlert         = `DELETE FROM alerts WHERE agent_id = ? AND kind = ? AND vulnerability = ?`
+	updateAlertNotified   = `UPDATE alerts SET notified_at = ? WHERE agent_id = ? AND kind = ? AND vulnerability = ?`
+	updateRefusalNotified = `UPDATE agents SET refusal_notified_at = ? WHERE id = ?`
+	deleteAlert           = `DELETE FROM alerts WHERE agent_id = ? AND kind = ? AND vulnerability = ?`
 )
 
 // NewChannelID returns an ID for a channel about to be created: its secrets
@@ -244,6 +246,11 @@ func (s *Store) AlertsNotified(ctx context.Context, alerts []Alert, at time.Time
 		for _, a := range alerts {
 			if _, err := tx.ExecContext(ctx, updateAlertNotified, unix(at), a.AgentID, a.Kind, a.Vulnerability); err != nil {
 				return err
+			}
+			if a.Kind == AlertRefused {
+				if _, err := tx.ExecContext(ctx, updateRefusalNotified, unix(at), a.AgentID); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

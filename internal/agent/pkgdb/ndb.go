@@ -16,21 +16,20 @@ const (
 	ndbBlockSize    = 16
 )
 
-func ndbBlobs(data []byte) ([][]byte, error) {
+func ndbBlobs(data []byte, fn func([]byte) error) error {
 	le := binary.LittleEndian
 	if len(data) < 32 || le.Uint32(data) != ndbHeaderMagic {
-		return nil, errAt("not an NDB database")
+		return errAt("not an NDB database")
 	}
 	if v := le.Uint32(data[4:]); v != 0 {
-		return nil, errAt("unsupported NDB version %d", v)
+		return errAt("unsupported NDB version %d", v)
 	}
 	slotPages := uint64(le.Uint32(data[12:]))
 	end := slotPages * ndbSlotPageSize
 	if end > uint64(len(data)) {
-		return nil, errAt("NDB slot pages beyond the end of the file")
+		return errAt("NDB slot pages beyond the end of the file")
 	}
 
-	var blobs [][]byte
 	// The header takes the first two slots.
 	for off := uint64(32); off+16 <= end; off += 16 {
 		s := data[off:]
@@ -40,17 +39,19 @@ func ndbBlobs(data []byte) ([][]byte, error) {
 		}
 		at := uint64(le.Uint32(s[8:])) * ndbBlockSize
 		if at+16 > uint64(len(data)) {
-			return nil, errAt("NDB slot points beyond the end of the file")
+			return errAt("NDB slot points beyond the end of the file")
 		}
 		b := data[at:]
 		if le.Uint32(b) != ndbBlobMagic || le.Uint32(b[4:]) != pkg {
-			return nil, errAt("NDB blob for package %d damaged", pkg)
+			return errAt("NDB blob for package %d damaged", pkg)
 		}
 		n := uint64(le.Uint32(b[12:]))
 		if at+16+n > uint64(len(data)) {
-			return nil, errAt("NDB blob truncated")
+			return errAt("NDB blob truncated")
 		}
-		blobs = append(blobs, data[at+16:at+16+n])
+		if err := fn(data[at+16 : at+16+n]); err != nil {
+			return err
+		}
 	}
-	return blobs, nil
+	return nil
 }

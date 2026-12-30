@@ -23,6 +23,8 @@ const (
 	// How long to wait before trying again when no channel accepted a
 	// message.
 	alertRetry = 15 * time.Minute
+	// How often one server's refused reports can cause an alert.
+	refusalInterval = 24 * time.Hour
 )
 
 // alerter sends emergencies as soon as they are found, says when a server
@@ -36,13 +38,15 @@ type alerter struct {
 	now    func() time.Time
 
 	wake chan struct{}
-	// Until when to hold back after no channel accepted a message.
-	alertsHeld time.Time
+	// Until when to hold back each message that no channel accepted.
+	held       map[heldKey]time.Time
 	digestHeld time.Time
 }
 
+type heldKey struct{ agent, event string }
+
 func newAlerter(st *store.Store, s *sealer, cfg Config, log *slog.Logger, now func() time.Time) *alerter {
-	return &alerter{store: st, sealer: s, cfg: cfg, log: log, now: now, wake: make(chan struct{}, 1)}
+	return &alerter{store: st, sealer: s, cfg: cfg, log: log, now: now, wake: make(chan struct{}, 1), held: map[heldKey]time.Time{}}
 }
 
 // poke asks for a check soon, e.g. after a report has been matched.
@@ -86,9 +90,12 @@ type alertKey struct{ agent, kind, vuln string }
 
 func keyOf(a *store.Alert) alertKey { return alertKey{a.AgentID, a.Kind, a.Vulnerability} }
 
-// outgoing is a message, and the alerts to mark as sent once it is.
+// outgoing is a message about an agent, and the alerts to mark as sent once
+// it is. short replaces msg if every channel refuses it.
 type outgoing struct {
+	agent  string
 	msg    *notify.Message
+	short  *notify.Message
 	alerts []store.Alert
 }
 
@@ -116,7 +123,12 @@ func (a *alerter) check(ctx context.Context) error {
 		ag := &agents[i]
 		msgs, err := a.checkAgent(ctx, ag, open, settings, now)
 		if err != nil {
-			return fmt.Errorf("%s: %w", ag.Hostname, err)
+			// The other servers' alerts must still leave.
+			a.log.Error("checking a server for alerts", "agent", ag.ID, "error", err)
+			continue
+		}
+		for i := range msgs {
+			msgs[i].agent = ag.ID
 		}
 		out = append(out, msgs...)
 	}
@@ -125,26 +137,27 @@ func (a *alerter) check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(out) > 0 && !now.Before(a.alertsHeld) {
-		forAlerts := func(c *channel) bool { return c.Emergencies }
-		for _, o := range out {
-			sent, tried := send(ctx, chans, forAlerts, o.msg, a.log)
-			switch {
-			case tried == 0:
-				// Nowhere to send: dropped, not kept for a channel added
-				// later. The dashboard shows the server's state anyway.
-				if err := a.store.AlertsNotified(ctx, o.alerts, now); err != nil {
-					return err
-				}
-			case sent == 0:
-				a.log.Error("no channel accepted an alert; trying again later", "title", o.msg.Title, "retry_in", alertRetry)
-				a.alertsHeld = now.Add(alertRetry)
-				return a.digest(ctx, chans, settings, now)
-			default:
-				if err := a.store.AlertsNotified(ctx, o.alerts, now); err != nil {
-					return err
-				}
+	forAlerts := func(c *channel) bool { return c.Emergencies }
+	for _, o := range out {
+		key := heldKey{o.agent, o.msg.Event}
+		if now.Before(a.held[key]) {
+			continue
+		}
+		delete(a.held, key)
+		d := send(ctx, chans, forAlerts, o.msg, o.short, a.log)
+		// Without a channel to send to, it is dropped, not kept for a channel
+		// added later. The dashboard shows the server's state anyway.
+		if d.sent > 0 || d.tried == 0 {
+			if err := a.store.AlertsNotified(ctx, o.alerts, now); err != nil {
+				return err
 			}
+			continue
+		}
+		// Only this message waits: the others may well be accepted.
+		a.log.Error("no channel accepted an alert; trying again later", "title", o.msg.Title, "retry_in", alertRetry)
+		a.held[key] = now.Add(alertRetry)
+		if d.refused == 0 {
+			break // none can be reached: the next check goes on with the others
 		}
 	}
 	return a.digest(ctx, chans, settings, now)
@@ -164,7 +177,7 @@ func (a *alerter) checkAgent(ctx context.Context, ag *store.Agent, open map[aler
 		return out
 	}
 	if ag.Revoked() {
-		for _, al := range append(mine(store.AlertStale), mine(store.AlertEmergency)...) {
+		for _, al := range slices.Concat(mine(store.AlertStale), mine(store.AlertRefused), mine(store.AlertEmergency)) {
 			if err := a.store.CloseAlert(ctx, &al); err != nil {
 				return nil, err
 			}
@@ -190,7 +203,30 @@ func (a *alerter) checkAgent(ctx context.Context, ag *store.Agent, open map[aler
 		if err := a.store.CloseAlert(ctx, &staleAlert); err != nil {
 			return nil, err
 		}
-		if staleAlert.NotifiedAt != nil {
+	}
+
+	refusedAlert, wasRefused := open[alertKey{ag.ID, store.AlertRefused, ""}]
+	if ag.RefusedAt != nil {
+		if !wasRefused {
+			refusedAlert = store.Alert{AgentID: ag.ID, Kind: store.AlertRefused, RaisedAt: now}
+			if err := a.store.RaiseAlert(ctx, &refusedAlert); err != nil {
+				return nil, err
+			}
+		}
+		// A server that sends good and bad reports in turn cannot ring more
+		// than once a day.
+		quiet := ag.RefusalNotifiedAt != nil && now.Sub(*ag.RefusalNotifiedAt) < refusalInterval
+		if refusedAlert.NotifiedAt == nil && !quiet {
+			out = append(out, outgoing{msg: refusedMessage(ag, server), alerts: []store.Alert{refusedAlert}})
+		}
+	} else {
+		if wasRefused {
+			if err := a.store.CloseAlert(ctx, &refusedAlert); err != nil {
+				return nil, err
+			}
+		}
+		back := wasStale && staleAlert.NotifiedAt != nil && agentStatus(ag, now, a.cfg.StaleAfter) != "stale"
+		if back || (wasRefused && refusedAlert.NotifiedAt != nil) {
 			out = append(out, outgoing{msg: &notify.Message{
 				Event:   notify.EventRecovered,
 				Title:   notify.Clean(ag.Hostname) + " is reporting again",
@@ -256,7 +292,7 @@ func (a *alerter) checkAgent(ctx context.Context, ag *store.Agent, open map[aler
 		m.Event = notify.EventEmergency
 		m.Summary = "Each has a fix available. Update these packages, or accept the risk on the server's page."
 		m.Title = fmt.Sprintf("Emergency on %s: %s to fix now", notify.Clean(ag.Hostname), plural(len(fresh), "vulnerability", "vulnerabilities"))
-		out = append(out, outgoing{msg: m, alerts: fresh})
+		out = append(out, outgoing{msg: m, short: shortened(m, ag), alerts: fresh})
 	}
 	if len(reminders) > 0 {
 		m := emergencyMessage(ag, reminders, current, names, server)
@@ -269,9 +305,44 @@ func (a *alerter) checkAgent(ctx context.Context, ag *store.Agent, open map[aler
 		}
 		m.Summary = "Open since " + formatDate(first) + ", each with a fix available. Update these packages, or accept the risk on the server's page."
 		m.Title = fmt.Sprintf("Still open on %s: %s", notify.Clean(ag.Hostname), plural(len(reminders), "emergency", "emergencies"))
-		out = append(out, outgoing{msg: m, alerts: reminders})
+		out = append(out, outgoing{msg: m, short: shortened(m, ag), alerts: reminders})
 	}
 	return out, nil
+}
+
+// refusedMessage has nothing from the report itself.
+func refusedMessage(ag *store.Agent, server string) *notify.Message {
+	last := "No report was accepted yet."
+	if ag.LastReportAt != nil {
+		last = "The dashboard shows the last one accepted, from " + formatDate(ag.LastReportAt) + "."
+	}
+	return &notify.Message{
+		Event:   notify.EventRefused,
+		Title:   notify.Clean(ag.Hostname) + ": report refused",
+		Summary: "The latest report is " + refusalText(ag.RefusedReason) + ". " + last,
+		URL:     server,
+		Details: map[string]any{"server": serverDetails(ag), "reason": ag.RefusedReason},
+	}
+}
+
+// refusalText says why a report was refused, after "it is".
+func refusalText(reason string) string {
+	switch reason {
+	case store.RefusedTooLarge:
+		return "larger than the maximum size (max_report_size)"
+	case store.RefusedTooMany:
+		return "over the maximum number of images, packages or other entries"
+	}
+	return "invalid, or from an agent version this dashboard does not support"
+}
+
+// shortened is a message with no text from the report.
+func shortened(m *notify.Message, ag *store.Agent) *notify.Message {
+	return &notify.Message{
+		Event: m.Event, Title: m.Title, URL: m.URL,
+		Summary: "The full message was refused by every notification channel. The dashboard lists the vulnerabilities.",
+		Details: map[string]any{"server": serverDetails(ag)},
+	}
 }
 
 func (a *alerter) staleMessage(ag *store.Agent, server string) *notify.Message {
@@ -289,6 +360,9 @@ func (a *alerter) staleMessage(ag *store.Agent, server string) *notify.Message {
 	}
 }
 
+// maxDetails is how many vulnerabilities a webhook receives about a server.
+const maxDetails = 200
+
 // vulnDetails is a finding as webhooks receive it.
 type vulnDetails struct {
 	ID             string   `json:"id"`
@@ -304,12 +378,16 @@ type vulnDetails struct {
 
 func emergencyMessage(ag *store.Agent, alerts []store.Alert, current map[string][]store.Finding, names imageLabels, server string) *notify.Message {
 	var items []notify.Item
-	var details []vulnDetails
+	details := []vulnDetails{}
+	total := 0
 	for _, al := range alerts {
 		for _, group := range groupByCVE(current[al.Vulnerability]) {
 			items = append(items, findingItem(group, names.where(group[0].Target)))
 		}
 		for _, f := range current[al.Vulnerability] {
+			if total++; len(details) == maxDetails {
+				continue
+			}
 			where := names.where(f.Target)
 			details = append(details, vulnDetails{
 				ID: f.Vulnerability, Package: f.Package, Version: f.Version, Where: where, Severity: f.Severity,
@@ -321,7 +399,7 @@ func emergencyMessage(ag *store.Agent, alerts []store.Alert, current map[string]
 	return &notify.Message{
 		Sections: []notify.Section{{Groups: []notify.Group{{Items: items}}}},
 		URL:      server,
-		Details:  map[string]any{"server": serverDetails(ag), "vulnerabilities": details},
+		Details:  map[string]any{"server": serverDetails(ag), "vulnerabilities": details, "total": total},
 	}
 }
 
@@ -344,7 +422,8 @@ func findingLine(group []store.Finding, where string) string {
 	}
 	slices.Sort(fixes)
 	return notify.Clean(fmt.Sprintf("%s in %s (%s): %s, fixed in %s",
-		f.Vulnerability, strings.Join(pkgs, ", "), where, strings.Join(why, ", "), strings.Join(slices.Compact(fixes), ", ")))
+		f.Vulnerability, notify.Cut(strings.Join(pkgs, ", "), 300), notify.Cut(where, 200), strings.Join(why, ", "),
+		notify.Cut(strings.Join(slices.Compact(fixes), ", "), 300)))
 }
 
 // findingItem describes a vulnerability on a host or image, with every
@@ -357,9 +436,9 @@ func findingItem(group []store.Finding, where string) notify.Item {
 		fixes = append(fixes, g.FixVersions...)
 	}
 	slices.Sort(fixes)
-	detail := strings.Join(pkgs, ", ")
+	detail := notify.Cut(strings.Join(pkgs, ", "), 200)
 	if fixes = slices.Compact(fixes); len(fixes) > 0 {
-		detail += " → " + strings.Join(fixes, ", ")
+		detail += " → " + notify.Cut(strings.Join(fixes, ", "), 90)
 	}
 	return notify.Item{
 		Title: notify.Clean(f.Vulnerability), URL: f.URL, Severity: f.Severity, CVSS: f.CVSS,

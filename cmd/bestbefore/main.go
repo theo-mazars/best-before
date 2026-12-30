@@ -29,6 +29,10 @@ Users (each command also takes --config path):
   bestbefore user reset-totp --email address
   bestbefore user delete --email address [--yes]
 
+Agents (each command also takes --config path):
+  bestbefore agent list
+  bestbefore agent revoke [--yes] id|hostname
+
 Any change to a user ends their sessions. The last admin cannot be demoted
 or deleted.
 `
@@ -36,6 +40,9 @@ or deleted.
 func main() {
 	if len(os.Args) > 2 && os.Args[1] == "user" {
 		os.Exit(user(os.Args[2], os.Args[3:]))
+	}
+	if len(os.Args) > 2 && os.Args[1] == "agent" {
+		os.Exit(agent(os.Args[2], os.Args[3:]))
 	}
 	if len(os.Args) == 3 && os.Args[1] == "config" && os.Args[2] == "example" {
 		fmt.Print(dashboard.ExampleConfig)
@@ -68,6 +75,39 @@ func main() {
 		log.Error("bestbefore stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+func agent(command string, args []string) int {
+	fs := flag.NewFlagSet("bestbefore agent "+command, flag.ExitOnError)
+	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	configPath := fs.String("config", dashboard.DefaultConfigPath, "configuration file")
+	yes := fs.Bool("yes", false, "revoke without asking for confirmation")
+	fs.Parse(args)
+	var names []string
+	// Options may also follow the name.
+	for fs.NArg() > 0 {
+		names = append(names, fs.Arg(0))
+		fs.Parse(fs.Args()[1:])
+	}
+	if !(command == "list" && len(names) == 0) && !(command == "revoke" && len(names) == 1) {
+		fs.Usage()
+		return 2
+	}
+
+	cfg, err := dashboard.LoadConfig(*configPath)
+	if err == nil {
+		cli := &dashboard.AgentCLI{UserCLI: dashboard.UserCLI{Config: cfg, In: os.Stdin, Out: os.Stdout}}
+		if command == "list" {
+			err = cli.List(context.Background())
+		} else {
+			err = cli.Revoke(context.Background(), names[0], *yes)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "bestbefore:", err)
+		return 1
+	}
+	return 0
 }
 
 func user(command string, args []string) int {

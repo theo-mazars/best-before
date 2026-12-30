@@ -11,6 +11,8 @@ Type=oneshot
 ExecStart=/usr/bin/bestbefore-agent
 # The first run reads every image in use; later runs only new ones.
 TimeoutStartSec=1h
+# The agent aims for 384 MB at most, and normally uses far less.
+MemoryMax=512M
 Nice=10
 IOSchedulingClass=idle
 User=bestbefore-agent

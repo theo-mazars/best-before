@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata" // digest time zones, even without tzdata on the system
@@ -35,6 +36,20 @@ type digestServer struct {
 	Hostname string
 	URL      string
 	Findings []digestFinding
+	// More is how many less urgent findings are left out.
+	More int
+}
+
+// add appends the most urgent findings of a server, if it has any.
+func (d digestServer) add(to []digestServer) []digestServer {
+	if len(d.Findings) == 0 {
+		return to
+	}
+	slices.SortStableFunc(d.Findings, func(a, b digestFinding) int { return notify.CompareItems(a.Item, b.Item) })
+	if n := len(d.Findings); n > notify.MaxItems {
+		d.Findings, d.More = d.Findings[:notify.MaxItems], n-notify.MaxItems
+	}
+	return append(to, d)
 }
 
 type digestFinding struct {
@@ -48,6 +63,8 @@ type staleServer struct {
 	Hostname     string
 	URL          string
 	LastReportAt *time.Time
+	// Refused says why the server's latest report was refused, if it was.
+	Refused string
 }
 
 type updatesServer struct {
@@ -55,6 +72,7 @@ type updatesServer struct {
 	URL            string
 	Packages       []string // "openssl 3.0.13-0ubuntu3.5 → 3.0.13-0ubuntu3.6"
 	RebootRequired bool
+	More           int           // updates left out
 	Items          []notify.Item `json:"-"`
 }
 
@@ -71,7 +89,7 @@ func (d *digest) title() string {
 	var parts []string
 	count := func(servers []digestServer) (n int) {
 		for _, s := range servers {
-			n += len(s.Findings)
+			n += len(s.Findings) + s.More
 		}
 		return n
 	}
@@ -108,8 +126,12 @@ func (a *alerter) buildDigest(ctx context.Context, s *store.AlertSettings, since
 		}
 		host := notify.Clean(ag.Hostname)
 		url := a.serverURL(ag.ID)
-		if s.DigestStale && agentStatus(ag, now, a.cfg.StaleAfter) == "stale" {
-			d.Stale = append(d.Stale, staleServer{Hostname: host, URL: url, LastReportAt: ag.LastReportAt})
+		if s.DigestStale && (ag.RefusedAt != nil || agentStatus(ag, now, a.cfg.StaleAfter) == "stale") {
+			st := staleServer{Hostname: host, URL: url, LastReportAt: ag.LastReportAt}
+			if ag.RefusedAt != nil {
+				st.Refused = refusalText(ag.RefusedReason)
+			}
+			d.Stale = append(d.Stale, st)
 		}
 
 		names := imageLabels{}
@@ -121,12 +143,18 @@ func (a *alerter) buildDigest(ctx context.Context, s *store.AlertSettings, since
 		default:
 			var body report.Report
 			if err := json.Unmarshal(rep.Body, &body); err != nil {
-				return nil, err
+				// The other servers must still be in the digest.
+				a.log.Error("digest: reading a stored report", "agent", ag.ID, "error", err)
+				break
 			}
 			names = imageNamesOf(&body)
 			u := updatesServer{Hostname: host, URL: url, RebootRequired: body.Host.RebootRequired}
 			for _, p := range body.Host.APT.Upgradable {
 				if p.Security {
+					if len(u.Packages) == notify.MaxItems {
+						u.More++
+						continue
+					}
 					u.Packages = append(u.Packages, notify.Clean(p.Name+" "+p.CurrentVersion+" → "+p.CandidateVersion))
 					u.Items = append(u.Items, notify.Item{Title: notify.Clean(p.Name), Detail: notify.Clean(p.CurrentVersion + " → " + p.CandidateVersion)})
 				}
@@ -194,15 +222,9 @@ func (a *alerter) buildDigest(ctx context.Context, s *store.AlertSettings, since
 				fresh.Findings = append(fresh.Findings, digestFinding{Line: findingLine(news, where), URL: first.URL, Item: findingItem(news, where)})
 			}
 		}
-		if len(emergencies.Findings) > 0 {
-			d.Emergencies = append(d.Emergencies, emergencies)
-		}
-		if len(fresh.Findings) > 0 {
-			d.New = append(d.New, fresh)
-		}
-		if len(expiring.Findings) > 0 {
-			d.Accepted = append(d.Accepted, expiring)
-		}
+		d.Emergencies = emergencies.add(d.Emergencies)
+		d.New = fresh.add(d.New)
+		d.Accepted = expiring.add(d.Accepted)
 	}
 	return d, nil
 }
@@ -251,12 +273,15 @@ func (d *digest) message() (*notify.Message, error) {
 			notify.ToneDanger, d.Emergencies))
 	}
 	if len(d.Stale) > 0 {
-		s := notify.Section{Title: "Stale servers", Note: "No report for too long: their vulnerabilities are unknown.",
+		s := notify.Section{Title: "Stale servers", Note: "No report for too long, or the latest one refused: new vulnerabilities there are unknown.",
 			Tone: notify.ToneWarning, Count: len(d.Stale)}
 		for _, st := range d.Stale {
 			note := "never reported"
 			if st.LastReportAt != nil {
 				note = "last report " + formatDate(st.LastReportAt)
+			}
+			if st.Refused != "" {
+				note = "latest report refused: " + st.Refused
 			}
 			s.Groups = append(s.Groups, notify.Group{Title: st.Hostname, URL: st.URL, Note: note})
 		}
@@ -265,7 +290,7 @@ func (d *digest) message() (*notify.Message, error) {
 	if len(d.Updates) > 0 {
 		s := notify.Section{Title: "Security updates", Tone: notify.ToneInfo}
 		for _, u := range d.Updates {
-			g := notify.Group{Title: u.Hostname, URL: u.URL, Items: u.Items}
+			g := notify.Group{Title: u.Hostname, URL: u.URL, Items: u.Items, More: u.More}
 			if u.RebootRequired {
 				g.Note = "reboot required"
 			}
@@ -288,14 +313,14 @@ func (d *digest) message() (*notify.Message, error) {
 func findingSection(title, note, tone string, servers []digestServer) notify.Section {
 	s := notify.Section{Title: title, Note: note, Tone: tone}
 	for _, srv := range servers {
-		g := notify.Group{Title: srv.Hostname, URL: srv.URL}
+		g := notify.Group{Title: srv.Hostname, URL: srv.URL, More: srv.More}
 		for _, f := range srv.Findings {
 			it := f.Item
 			it.Note = f.Note
 			g.Items = append(g.Items, it)
 		}
 		notify.SortItems(g.Items)
-		s.Count += len(g.Items)
+		s.Count += len(g.Items) + g.More
 		s.Groups = append(s.Groups, g)
 	}
 	return s
@@ -360,8 +385,13 @@ func (a *alerter) sendDigest(ctx context.Context, chans []channel, s *store.Aler
 	if err != nil {
 		return 0, 0, err
 	}
-	sent, tried = send(ctx, chans, func(c *channel) bool { return c.Digest }, m, a.log)
-	return sent, tried, nil
+	// Only numbers: no name in it comes from a server.
+	short := &notify.Message{
+		Event: m.Event, Title: m.Title, URL: m.URL,
+		Summary: "The full digest was refused by every notification channel. The dashboard shows each server.",
+	}
+	del := send(ctx, chans, func(c *channel) bool { return c.Digest }, m, short, a.log)
+	return del.sent, del.tried, nil
 }
 
 // sendDigestNow sends a digest covering the time since the last one,

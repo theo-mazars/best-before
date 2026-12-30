@@ -9,7 +9,7 @@ https://dashboard.example.vpn/servers/web-01-id
   libc6 2.36-9 → 2.36-9+deb12u7 · image node:22-slim
 
 STALE SERVERS (1)
-No report for too long: their vulnerabilities are unknown.
+No report for too long, or the latest one refused: new vulnerabilities there are unknown.
 
 db-<01> · never reported
 https://dashboard.example.vpn/servers/db-01-id

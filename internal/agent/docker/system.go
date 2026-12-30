@@ -39,7 +39,12 @@ const (
 	maxRPMFile     = 128 << 20 // one RPM database, which holds whole headers
 	maxSystemTotal = 192 << 20 // everything kept from one image
 	maxSmallBlob   = 1 << 20   // manifest.json and image configurations
-	exportTimeout  = 10 * time.Minute
+	maxOSRelease   = 64 << 10
+	maxLayers      = 1000 // Docker itself stops at 127
+	// Files, links and deletions noted from one image, whatever their size:
+	// each takes memory too.
+	maxSystemEntries = 4 * report.MaxPackages
+	exportTimeout    = 10 * time.Minute
 )
 
 // rpmDatabases are where RPM keeps its database, in each of its formats.
@@ -53,6 +58,22 @@ var rpmDatabases = map[string]pkgdb.RPMFormat{
 	"var/lib/rpm/Packages.db":           pkgdb.RPMNDB,
 	"usr/lib/sysimage/rpm/Packages.db":  pkgdb.RPMNDB,
 }
+
+// wantedParents are the directories above the files read. Deleting or
+// replacing one hides the files below it.
+var wantedParents = func() map[string]bool {
+	dirs := map[string]bool{"": true, dirDpkgStatusD: true}
+	files := []string{pathOSRelease, pathOSReleaseLib, pathDpkgStatus, pathApkInstalled}
+	for p := range rpmDatabases {
+		files = append(files, p)
+	}
+	for _, p := range files {
+		for d := path.Dir(p); d != "."; d = path.Dir(d) {
+			dirs[d] = true
+		}
+	}
+	return dirs
+}()
 
 // sqliteWAL is SQLite's write-ahead log. Its contents are never read; a
 // non-empty one means changes the database file does not have yet.
@@ -91,7 +112,11 @@ func readSystem(ctx context.Context, c *Client, id string, want platform) (*repo
 	if err != nil {
 		return nil, fmt.Errorf("reading the image: %w", err)
 	}
-	return parseSystem(got)
+	s, err := parseSystem(got)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 type platform struct {
@@ -109,20 +134,39 @@ type export struct {
 	layers      map[string]*layer
 	small       map[string][]byte
 	unsupported map[string]error
-	kept        int
+	kept        int // bytes
+	entries     int
 }
 
 // layer is what one layer does to the files we want.
 type layer struct {
 	files   map[string][]byte // a nil value replaces the file with something else
-	deleted []string          // whiteouts: paths removed from lower layers
-	opaque  []string          // directories whose lower contents are hidden
+	deleted map[string]bool   // whiteouts: paths removed from lower layers
+	opaque  map[string]bool   // directories whose lower contents are hidden
 }
 
 var (
 	gzipMagic = []byte{0x1f, 0x8b}
 	zstdMagic = []byte{0x28, 0xb5, 0x2f, 0xfd}
 )
+
+// keep counts something about to be kept in memory, under this name.
+func (e *export) keep(name string, size int64) error {
+	if e.entries++; e.entries > maxSystemEntries {
+		return fmt.Errorf("more than the %d files the agent keeps track of per image", maxSystemEntries)
+	}
+	if e.kept += len(name) + int(size); e.kept > maxSystemTotal {
+		return fmt.Errorf("package records exceed the %d bytes the agent reads per image", maxSystemTotal)
+	}
+	return nil
+}
+
+// readFile reads a file of a known size, without growing and copying.
+func readFile(r io.Reader, size int64) ([]byte, error) {
+	data := make([]byte, size)
+	_, err := io.ReadFull(r, data)
+	return data, err
+}
 
 func readExport(r io.Reader, want platform) (map[string][]byte, error) {
 	e := &export{
@@ -142,6 +186,11 @@ func readExport(r io.Reader, want platform) (map[string][]byte, error) {
 			return nil, err
 		}
 		name := cleanPath(h.Name)
+		if h.Typeflag != tar.TypeDir {
+			if err := e.keep(name, int64(len(h.Linkname))); err != nil {
+				return nil, err
+			}
+		}
 		switch h.Typeflag {
 		case tar.TypeSymlink:
 			e.links[name] = cleanPath(path.Join(path.Dir(name), h.Linkname))
@@ -184,7 +233,10 @@ func (e *export) readEntry(name string, size int64, r io.Reader) error {
 		return err
 	}
 	if size <= maxSmallBlob {
-		data, err := io.ReadAll(rd)
+		if err := e.keep(name, size); err != nil {
+			return err
+		}
+		data, err := readFile(rd, size)
 		e.small[name] = data
 		return err
 	}
@@ -197,7 +249,7 @@ func isTar(head []byte) bool {
 }
 
 func (e *export) readLayer(tr *tar.Reader) (*layer, error) {
-	l := &layer{files: map[string][]byte{}}
+	l := &layer{files: map[string][]byte{}, deleted: map[string]bool{}, opaque: map[string]bool{}}
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -213,10 +265,31 @@ func (e *export) readLayer(tr *tar.Reader) (*layer, error) {
 		}
 		switch {
 		case base == ".wh..wh..opq":
-			l.opaque = append(l.opaque, dir)
+			if !wantedParents[dir] {
+				continue
+			}
+			if err := e.keep(dir, 0); err != nil {
+				return nil, err
+			}
+			l.opaque[dir] = true
+			continue
 		case strings.HasPrefix(base, ".wh."):
-			l.deleted = append(l.deleted, path.Join(dir, strings.TrimPrefix(base, ".wh.")))
+			p = path.Join(dir, strings.TrimPrefix(base, ".wh."))
+			if !wantedParents[p] && !wanted(p) {
+				continue
+			}
+			if err := e.keep(p, 0); err != nil {
+				return nil, err
+			}
+			l.deleted[p] = true
+			continue
 		case !wanted(p):
+			continue
+		}
+		if err := e.keep(p, 0); err != nil {
+			return nil, err
+		}
+		switch {
 		case h.Typeflag == tar.TypeReg && sqliteWAL(p):
 			if h.Size > 0 {
 				l.files[p] = []byte{} // present and not empty; never read
@@ -227,6 +300,8 @@ func (e *export) readLayer(tr *tar.Reader) (*layer, error) {
 			limit := int64(maxSystemFile)
 			if _, ok := rpmDatabases[p]; ok {
 				limit = maxRPMFile
+			} else if p == pathOSRelease || p == pathOSReleaseLib {
+				limit = maxOSRelease
 			}
 			if h.Size > limit {
 				return nil, fmt.Errorf("/%s is %d bytes, more than the %d the agent reads", p, h.Size, limit)
@@ -234,7 +309,7 @@ func (e *export) readLayer(tr *tar.Reader) (*layer, error) {
 			if e.kept += int(h.Size); e.kept > maxSystemTotal {
 				return nil, fmt.Errorf("package records exceed the %d bytes the agent reads per image", maxSystemTotal)
 			}
-			data, err := io.ReadAll(tr)
+			data, err := readFile(tr, h.Size)
 			if err != nil {
 				return nil, err
 			}
@@ -291,6 +366,9 @@ func (e *export) assemble(want platform) (map[string][]byte, error) {
 	}
 
 	files := map[string][]byte{}
+	if n := len(manifests[complete[0]].Layers); n > maxLayers {
+		return nil, fmt.Errorf("the image has %d layers", n)
+	}
 	for _, name := range manifests[complete[0]].Layers {
 		name = e.resolve(name)
 		if err := e.unsupported[name]; err != nil {
@@ -300,11 +378,15 @@ func (e *export) assemble(want platform) (map[string][]byte, error) {
 		if l == nil {
 			continue // an empty layer
 		}
-		for _, dir := range l.opaque {
+		for dir := range l.opaque {
 			removeUnder(files, dir, false)
 		}
-		for _, p := range l.deleted {
-			removeUnder(files, p, true)
+		for p := range l.deleted {
+			if wantedParents[p] {
+				removeUnder(files, p, true)
+			} else {
+				delete(files, p)
+			}
 		}
 		for p, data := range l.files {
 			if data == nil {
@@ -342,8 +424,9 @@ func (e *export) resolve(name string) string {
 
 // removeUnder deletes the files below dir and, if self is set, dir itself.
 func removeUnder(files map[string][]byte, dir string, self bool) {
+	below := dir + "/"
 	for p := range files {
-		if (self && p == dir) || strings.HasPrefix(p, dir+"/") || dir == "" {
+		if (self && p == dir) || strings.HasPrefix(p, below) || dir == "" {
 			delete(files, p)
 		}
 	}
@@ -440,8 +523,11 @@ func parseSystem(files map[string][]byte) (*report.ImageSystem, error) {
 				return nil, fmt.Errorf("/%s: %w", p, err)
 			}
 			s.Packages = append(s.Packages, pkgs...)
+			if len(s.Packages) > report.MaxPackages {
+				break // refused below
+			}
 		}
 		pkgdb.Sort(s.Packages)
 	}
-	return s, nil
+	return s, report.CheckPackages(s.Packages)
 }

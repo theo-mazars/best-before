@@ -197,6 +197,56 @@ expire, each with a **Revoke** button. See
 A server is shown as **stale** when it has not reported for `stale_after`
 (48 hours by default): silence is a problem, never a clean server.
 
+## Limits on reports
+
+The dashboard does not trust the servers it watches: one of them may be
+compromised. It refuses a report that is:
+
+- larger than `max_report_size`, **8 MB** by default (1 to 20 MB);
+- over a fixed limit: 200 images, 1,000 containers, 5,000 packages on the host
+  or in one image, 60,000 entries in all, or names and versions of more than
+  256 characters;
+- invalid, or from an agent version it does not support.
+
+A server with 15 images usually sends 0.2 to 1.5 MB. The log gives the size of
+each report, to choose a limit that suits you:
+
+```
+level=INFO msg="report accepted" server=web-01 bytes=185086 entries=1503
+```
+
+When a report is refused, the server's status is **Needs attention**, with the
+reason on the overview and on its page, which keeps showing the last report
+accepted. An alert is sent, at most once a day per server, and another message
+once a report is accepted again. The agent's log has the details:
+`journalctl -u bestbefore-agent`.
+
+Checking a report against the vulnerability database is limited too: 200,000
+vulnerabilities per server, 50,000 per image, and 20 minutes. What is over the
+limit is shown as not checked. If the dashboard is killed twice while checking
+the same report, it leaves that report alone until the server sends a new one.
+
+## Revoking an agent from the command line
+
+Agents are revoked on the **Agents** page. If you can't reach it:
+
+```sh
+bb agent list                # IDs, hostnames, last and refused reports
+bb agent revoke web-01       # or its ID; --yes doesn't ask to confirm
+```
+
+`bb` is the alias from [Managing users](#managing-users). If the dashboard
+doesn't stay up, stop it and use a container of its own:
+
+```sh
+docker stop bestbefore
+docker run --rm -it \
+  -v "$PWD/dashboard.conf:/etc/bestbefore/dashboard.conf:ro" \
+  -v bestbefore-data:/var/lib/bestbefore \
+  bestbefore:<version> agent revoke web-01
+docker start bestbefore
+```
+
 ## Vulnerability database
 
 The dashboard checks every report against the
@@ -240,7 +290,8 @@ Each server has one status, for what there is to do now:
   **Settings › Alerts** (by default: known exploited, or CVSS 9.0 or
   more, with a fix available). The status and the alerts follow the same rule.
 - **Needs attention:** security updates to install, a reboot required, or a
-  gap: a report with errors, or an image that could not be checked.
+  gap: a refused report, one with errors, or an image that could not be
+  checked.
 - **OK:** nothing to do now. Other vulnerabilities, such as a medium one with
   no update offered yet, still show in the counts but do not change it.
 - **Stale**, **Waiting** and **Not checked**: no recent report, none yet, or
@@ -274,15 +325,17 @@ sent; when a fix is published, they count like any other.
 
 While one stays open, a reminder is sent every 7 days. It closes by itself
 once a report no longer has it. A server that stops reporting is also sent at
-once, and again when it reports.
+once, and again when it reports. So is a [refused report](#limits-on-reports).
 
 The **weekly digest** is sent on Monday at 08:00 UTC by default. It lists, in
-this order: emergencies still open, stale servers, APT security updates
+this order: emergencies still open, stale servers and those whose latest
+report was refused, APT security updates
 waiting on each server, vulnerabilities with a fix (medium or worse)
 found since the previous digest, and accepted risks that have expired since
 then or expire within a week. With nothing to list, it says all is clear,
 so you know the dashboard is alive. Emails include HTML and plain text
-versions.
+versions. Messages list up to 50 vulnerabilities per server and say how many
+more there are; long names and versions are shortened.
 
 What counts as noise is yours to decide, under **Settings › Alerts** and
 **Settings › Digest**:
@@ -297,8 +350,10 @@ What counts as noise is yours to decide, under **Settings › Alerts** and
 On the Digest tab, **Send now** sends one at once, without moving the next.
 
 Alerts found while no channel takes them are not sent later, once one is
-added: the dashboard shows them. When every channel fails, the dashboard tries
-again 15 minutes later and logs why.
+added: the dashboard shows them. When every channel refuses a message, a short
+one is sent instead, with only the title and a link. If that fails too, the
+dashboard logs why and tries again 15 minutes later; other servers' alerts and
+the digest don't wait for it.
 
 The KEV catalogue comes with the vulnerability database, which includes it and
 is updated daily: there is nothing more to download.

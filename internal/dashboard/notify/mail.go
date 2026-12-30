@@ -23,7 +23,7 @@ var mailTemplate = template.Must(template.New("mail").Funcs(template.FuncMap{
 }).Parse(mailLayout))
 
 var eventLabels = map[string]string{
-	EventEmergency: "Emergency", EventReminder: "Reminder", EventStale: "Stale",
+	EventEmergency: "Emergency", EventReminder: "Reminder", EventStale: "Stale", EventRefused: "Report refused",
 	EventRecovered: "Reporting again", EventDigest: "Weekly digest", EventTest: "Test",
 }
 

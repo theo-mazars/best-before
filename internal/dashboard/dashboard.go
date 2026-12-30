@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,7 +38,7 @@ const DefaultConfigPath = "/etc/bestbefore/dashboard.conf"
 //go:embed dashboard.conf
 var ExampleConfig string
 
-var configKeys = []string{"listen", "public_url", "data_dir", "tls", "tls_cert", "tls_key", "trusted_proxies", "stale_after", "session_lifetime", "session_idle"}
+var configKeys = []string{"listen", "public_url", "data_dir", "tls", "tls_cert", "tls_key", "trusted_proxies", "stale_after", "max_report_size", "session_lifetime", "session_idle"}
 
 const (
 	TLSBuiltin = "builtin" // self-signed, generated in the data directory
@@ -57,6 +58,8 @@ type Config struct {
 	// believed, with tls = proxy.
 	TrustedProxies []netip.Prefix
 	StaleAfter     time.Duration
+	// MaxReportSize is the largest report accepted, in bytes.
+	MaxReportSize int
 	// SessionLifetime and SessionIdle limit the sessions of users who chose to
 	// stay logged in; the others have fixed, shorter limits.
 	SessionLifetime time.Duration
@@ -82,6 +85,9 @@ func LoadConfig(path string) (Config, error) {
 	if c.StaleAfter, err = time.ParseDuration(v.Get("stale_after", "48h")); err != nil || c.StaleAfter <= 0 {
 		return Config{}, fmt.Errorf("%s: stale_after must be a duration such as 48h", path)
 	}
+	if c.MaxReportSize, err = parseReportSize(v.Get("max_report_size", "8MB")); err != nil {
+		return Config{}, fmt.Errorf("%s: max_report_size %w", path, err)
+	}
 	if c.SessionLifetime, err = durationBetween(v.Get("session_lifetime", "720h"), browserLifetime, 90*24*time.Hour); err != nil {
 		return Config{}, fmt.Errorf("%s: session_lifetime %w", path, err)
 	}
@@ -100,6 +106,17 @@ func durationBetween(s string, min, max time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("must be a duration from %.0fh to %.0fh", min.Hours(), max.Hours())
 	}
 	return d, nil
+}
+
+// parseReportSize reads a size in MB (2^20 bytes). 20 is about what agents
+// can send in one message, once encrypted and encoded.
+func parseReportSize(s string) (int, error) {
+	n, ok := strings.CutSuffix(s, "MB")
+	mb, err := strconv.Atoi(strings.TrimSpace(n))
+	if !ok || err != nil || mb < 1 || mb > 20 {
+		return 0, errors.New("must be a size from 1MB to 20MB")
+	}
+	return mb << 20, nil
 }
 
 func (c Config) validate() error {
@@ -161,7 +178,18 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 	alerts := newAlerter(st, secrets, c, log, time.Now)
 	match := newMatching(db, st, log, time.Now)
 	match.matched = alerts.poke
-	go match.run(ctx)
+	// Stopping waits for the matching in progress, so that it is not mistaken
+	// for one that killed the dashboard.
+	ctx, cancel := context.WithCancel(ctx)
+	matchEnded := make(chan struct{})
+	defer func() {
+		cancel()
+		<-matchEnded
+	}()
+	go func() {
+		defer close(matchEnded)
+		match.run(ctx)
+	}()
 	go alerts.run(ctx)
 	go match.updateLoop(ctx)
 
@@ -176,6 +204,10 @@ func Run(ctx context.Context, c Config, log *slog.Logger) error {
 		perIP:    newRateLimiter(30, 2*time.Second, time.Now),
 		perAgent: newRateLimiter(10, time.Minute, time.Now),
 		reported: match.enqueue,
+		refused:  alerts.poke,
+
+		maxReport: c.MaxReportSize,
+		reading:   newGate(reportsAtOnce, reportWait),
 	}
 	ui, err := newWeb(st, db, key, c, trust, log, time.Now)
 	if err != nil {

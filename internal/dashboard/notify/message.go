@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -31,6 +32,8 @@ type Group struct {
 	URL   string
 	Note  string
 	Items []Item
+	// More is how many items are left out, after the ones listed.
+	More int
 }
 
 // Item is one thing to know, such as a vulnerability or an update. All its
@@ -101,7 +104,7 @@ func (m *Message) tone() string {
 	switch m.Event {
 	case EventEmergency:
 		return ToneDanger
-	case EventReminder, EventStale:
+	case EventReminder, EventStale, EventRefused:
 		return ToneWarning
 	case EventRecovered:
 		return ToneOK
@@ -142,6 +145,9 @@ func (m *Message) Text() string {
 			for _, it := range g.Items {
 				lines = append(lines, it.textLines()...)
 			}
+			if g.More > 0 {
+				lines = append(lines, g.more())
+			}
 			if len(lines) > 0 {
 				blocks = append(blocks, strings.Join(lines, "\n"))
 			}
@@ -152,6 +158,8 @@ func (m *Message) Text() string {
 	}
 	return strings.Join(blocks, "\n\n")
 }
+
+func (g *Group) more() string { return fmt.Sprintf("… and %d more on the dashboard", g.More) }
 
 // textLines writes an item as a bullet, with its details indented below.
 // An item without a severity, such as an update, takes one line.
@@ -175,14 +183,8 @@ func (it *Item) textLines() []string {
 
 // SortItems puts the most urgent items first, keeping the order of equals.
 func SortItems(items []Item) {
-	slices.SortStableFunc(items, func(a, b Item) int {
-		ra, rb := a.rank(), b.rank()
-		switch {
-		case ra > rb:
-			return -1
-		case ra < rb:
-			return 1
-		}
-		return 0
-	})
+	slices.SortStableFunc(items, CompareItems)
 }
+
+// CompareItems puts the more urgent item first.
+func CompareItems(a, b Item) int { return cmp.Compare(b.rank(), a.rank()) }
