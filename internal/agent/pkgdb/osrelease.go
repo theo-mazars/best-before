@@ -22,7 +22,10 @@ func ParseOSRelease(r io.Reader) (report.OS, error) {
 		if v, err := strconv.Unquote(value); err == nil {
 			value = v
 		}
-		fields[key] = value
+		switch key {
+		case "ID", "PRETTY_NAME", "VERSION_ID", "VERSION_CODENAME":
+			fields[key] = report.Shorten(value, report.MaxNameLength)
+		}
 	}
 	if err := sc.Err(); err != nil {
 		return report.OS{}, err

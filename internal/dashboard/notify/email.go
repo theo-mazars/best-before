@@ -80,42 +80,11 @@ func (e *email) Send(ctx context.Context, m *Message) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-
-	addr := net.JoinHostPort(e.host, e.port)
-	tlsConfig := &tls.Config{ServerName: e.host, MinVersion: tls.VersionTLS12}
-	dialer := &net.Dialer{}
-	var conn net.Conn
-	if e.security == smtpTLS {
-		conn, err = (&tls.Dialer{NetDialer: dialer, Config: tlsConfig}).DialContext(ctx, "tcp", addr)
-	} else {
-		conn, err = dialer.DialContext(ctx, "tcp", addr)
-	}
+	c, err := e.connect(ctx)
 	if err != nil {
-		return err
-	}
-	deadline, _ := ctx.Deadline()
-	conn.SetDeadline(deadline)
-	c, err := smtp.NewClient(conn, e.host)
-	if err != nil {
-		conn.Close()
-		return err
+		return fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 	defer c.Close()
-
-	if e.security == smtpSTARTTLS {
-		if ok, _ := c.Extension("STARTTLS"); !ok {
-			return errors.New("the SMTP server does not offer STARTTLS; choose security tls if it uses port 465")
-		}
-		if err := c.StartTLS(tlsConfig); err != nil {
-			return err
-		}
-	}
-	if e.username != "" {
-		// PlainAuth refuses to send the password without TLS, but to localhost.
-		if err := c.Auth(smtp.PlainAuth("", e.username, e.password, e.host)); err != nil {
-			return err
-		}
-	}
 	if err := c.Mail(e.from.Address); err != nil {
 		return err
 	}
@@ -135,6 +104,50 @@ func (e *email) Send(ctx context.Context, m *Message) error {
 		return err
 	}
 	return c.Quit()
+}
+
+// connect opens a session with the SMTP server, ready for a message.
+func (e *email) connect(ctx context.Context) (client *smtp.Client, err error) {
+	addr := net.JoinHostPort(e.host, e.port)
+	tlsConfig := &tls.Config{ServerName: e.host, MinVersion: tls.VersionTLS12}
+	dialer := &net.Dialer{}
+	var conn net.Conn
+	if e.security == smtpTLS {
+		conn, err = (&tls.Dialer{NetDialer: dialer, Config: tlsConfig}).DialContext(ctx, "tcp", addr)
+	} else {
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
+	}
+	if err != nil {
+		return nil, err
+	}
+	deadline, _ := ctx.Deadline()
+	conn.SetDeadline(deadline)
+	c, err := smtp.NewClient(conn, e.host)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			c.Close()
+		}
+	}()
+
+	if e.security == smtpSTARTTLS {
+		if ok, _ := c.Extension("STARTTLS"); !ok {
+			return nil, errors.New("the SMTP server does not offer STARTTLS; choose security tls if it uses port 465")
+		}
+		if err := c.StartTLS(tlsConfig); err != nil {
+			return nil, err
+		}
+	}
+	if e.username != "" {
+		// PlainAuth refuses to send the password without TLS, but to localhost.
+		if err := c.Auth(smtp.PlainAuth("", e.username, e.password, e.host)); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
 }
 
 // compose writes the message, with plain text and HTML versions.

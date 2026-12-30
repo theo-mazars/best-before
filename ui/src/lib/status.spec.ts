@@ -21,7 +21,9 @@ const base: ServerSummary = {
 	images: 0,
 	notChecked: 0,
 	severities: { critical: none, high: none, medium: none, low: none, unknown: none },
-	problems: []
+	problems: [],
+	refusedAt: null,
+	refusedReason: ''
 };
 
 describe('status', () => {
@@ -53,6 +55,10 @@ describe('status', () => {
 		expect(worstIssue({ ...base, securityUpdates: 1 })).toBe('1 security update');
 		expect(worstIssue({ ...base, rebootRequired: true, medium: 2 })).toBe('Reboot required');
 		expect(worstIssue({ ...base, notChecked: 2 })).toBe('2 images not checked');
+		const refused = { ...base, refusedAt: '2026-12-30T08:00:00Z', refusedReason: 'invalid' };
+		expect(worstIssue({ ...refused, securityUpdates: 4 })).toBe('Report refused');
+		expect(worstIssue({ ...refused, emergencies: 2 })).toBe('2 to fix now');
+		expect(worstIssue({ ...refused, status: 'stale' })).toBe('Stopped reporting');
 		expect(worstIssue({ ...base, problems: ['Docker: down'] })).toBe('Report incomplete');
 	});
 });

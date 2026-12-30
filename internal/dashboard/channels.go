@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"golang.org/x/crypto/chacha20poly1305"
 
@@ -106,29 +107,48 @@ func (s *sealer) channels(ctx context.Context, st *store.Store) ([]channel, erro
 	return out, nil
 }
 
-// send delivers a message through every channel chosen by use, and reports
-// whether at least one accepted it. Failures are logged; none stops the
-// others.
-func send(ctx context.Context, chans []channel, use func(*channel) bool, m *notify.Message, log interface {
-	Warn(string, ...any)
-}) (sent, tried int) {
+// delivery says what became of a message.
+type delivery struct {
+	tried, sent int
+	// refused counts the channels that could be reached and said no.
+	refused int
+}
+
+// send delivers a message, cut to a sensible size, through every channel
+// chosen by use. Failures are logged; none stops the others. If no channel
+// takes it, short is tried instead: what they refuse may be a text that comes
+// from a server, or an image, so short holds none.
+func send(ctx context.Context, chans []channel, use func(*channel) bool, m, short *notify.Message, log *slog.Logger) delivery {
+	d := sendOnce(ctx, chans, use, m, log)
+	if d.sent == 0 && d.refused > 0 && short != nil {
+		log.Warn("every channel refused a notification; sending a short one", "event", m.Event)
+		return sendOnce(ctx, chans, use, short, log)
+	}
+	return d
+}
+
+func sendOnce(ctx context.Context, chans []channel, use func(*channel) bool, m *notify.Message, log *slog.Logger) (d delivery) {
+	m = m.Limited()
 	for i := range chans {
 		c := &chans[i]
 		if !use(c) {
 			continue
 		}
-		tried++
+		d.tried++
 		if c.sender == nil {
 			log.Warn("notification channel unusable", "channel", c.Name, "problem", c.Problem)
 			continue
 		}
 		if err := c.sender.Send(ctx, m); err != nil {
 			log.Warn("notification failed", "channel", c.Name, "event", m.Event, "error", err)
+			if !errors.Is(err, notify.ErrUnreachable) {
+				d.refused++
+			}
 			continue
 		}
-		sent++
+		d.sent++
 	}
-	return sent, tried
+	return d
 }
 
 func jsonObject(v notify.Values) ([]byte, error) {

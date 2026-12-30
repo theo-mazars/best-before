@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,18 +43,20 @@ type matching struct {
 	matched func()
 
 	mu      sync.Mutex
-	pending map[string]bool
+	pending []string // agent IDs, in order of arrival, each one once
 	wake    chan struct{}
 }
 
 func newMatching(db vulnDB, st *store.Store, log *slog.Logger, now func() time.Time) *matching {
-	return &matching{db: db, store: st, log: log, now: now, pending: map[string]bool{}, wake: make(chan struct{}, 1)}
+	return &matching{db: db, store: st, log: log, now: now, wake: make(chan struct{}, 1)}
 }
 
 // enqueue asks for an agent's latest report to be matched.
 func (m *matching) enqueue(agentID string) {
 	m.mu.Lock()
-	m.pending[agentID] = true
+	if !slices.Contains(m.pending, agentID) {
+		m.pending = append(m.pending, agentID)
+	}
 	m.mu.Unlock()
 	select {
 	case m.wake <- struct{}{}:
@@ -102,10 +105,9 @@ func (m *matching) run(ctx context.Context) {
 		for {
 			m.mu.Lock()
 			var id string
-			for id = range m.pending {
-				break
+			if len(m.pending) > 0 {
+				id, m.pending = m.pending[0], m.pending[1:]
 			}
-			delete(m.pending, id)
 			m.mu.Unlock()
 			if id == "" || ctx.Err() != nil {
 				break
@@ -116,11 +118,31 @@ func (m *matching) run(ctx context.Context) {
 }
 
 func (m *matching) match(ctx context.Context, agentID string) {
+	if a, err := m.store.AgentByID(ctx, agentID); err != nil || a.Revoked() {
+		return // revoked while waiting
+	}
 	rep, err := m.store.Report(ctx, agentID)
 	if err != nil {
 		m.log.Error("loading report to match", "agent", agentID, "error", err)
 		return
 	}
+	if !m.db.Status().Ready {
+		return // matched once the database is ready
+	}
+	// Counted before anything that could kill the dashboard, and cleared
+	// however matching ends, even when the dashboard stops.
+	if err := m.store.StartMatch(ctx, agentID, rep.Sequence); errors.Is(err, store.ErrNotFound) {
+		m.log.Error("matching this report was interrupted too often: it is left alone until the next one", "agent", agentID)
+		return
+	} else if err != nil {
+		m.log.Error("starting to match a report", "agent", agentID, "error", err)
+		return
+	}
+	defer func() {
+		if err := m.store.EndMatch(context.WithoutCancel(ctx), agentID, rep.Sequence); err != nil {
+			m.log.Error("ending the matching of a report", "agent", agentID, "error", err)
+		}
+	}()
 	var r report.Report
 	if err := json.Unmarshal(rep.Body, &r); err != nil {
 		m.log.Error("decoding stored report", "agent", agentID, "error", err)

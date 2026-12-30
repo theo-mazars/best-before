@@ -175,6 +175,16 @@
 			</Alert.Root>
 		{/if}
 
+		{#if v.server.refusedAt}
+			<Alert.Root class="text-amber-800 dark:text-amber-400">
+				<TriangleAlertIcon />
+				<Alert.Title>Report refused <TimeAgo time={v.server.refusedAt} /></Alert.Title>
+				<Alert.Description class="text-amber-800/90 dark:text-amber-400/90">
+					It is {v.server.refusedReason}.
+				</Alert.Description>
+			</Alert.Root>
+		{/if}
+
 		{#if v.server.problems.length}
 			<Alert.Root class="text-amber-800 dark:text-amber-400">
 				<TriangleAlertIcon />
@@ -191,7 +201,9 @@
 			<Empty.Root class="border">
 				<Empty.Header>
 					<Empty.Media variant="icon"><HourglassIcon /></Empty.Media>
-					<Empty.Title>Waiting for the first report</Empty.Title>
+					<Empty.Title>
+						{v.server.refusedAt ? 'No report accepted yet' : 'Waiting for the first report'}
+					</Empty.Title>
 				</Empty.Header>
 			</Empty.Root>
 		{:else}

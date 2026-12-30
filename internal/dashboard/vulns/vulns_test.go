@@ -103,7 +103,8 @@ func TestFindingsMergeAndPreferDistributionData(t *testing.T) {
 		}
 		return v
 	}
-	got := tg.findings([]match.Match{
+	c := newCollector(&tg)
+	c.add([]match.Match{
 		{Package: libc, Vulnerability: vuln("CVE-1", "Medium", 5)},
 		// node matched twice (two CPEs): merged, worst wins, fixes combined.
 		{Package: node, Vulnerability: vuln("CVE-2", "High", 7.5, "22.4.1")},
@@ -111,6 +112,7 @@ func TestFindingsMergeAndPreferDistributionData(t *testing.T) {
 		// Also found through the distribution's data: that one is kept.
 		{Package: node, Vulnerability: vuln("CVE-1", "Low", 3)},
 	})
+	got := c.findings()
 	want := []Finding{
 		{Target: "sha256:img", Package: "libc6", Version: "2.36", Kind: KindPackage, Vulnerability: "CVE-1", Severity: "medium", CVSS: 5},
 		{Target: "sha256:img", Package: "node", Version: "22.0.0", Kind: KindSoftware, Vulnerability: "CVE-2", Severity: "critical", CVSS: 9.8,

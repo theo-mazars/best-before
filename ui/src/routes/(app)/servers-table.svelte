@@ -206,7 +206,7 @@
 			</Table.Header>
 			<Table.Body>
 				{#each pageRows as s (s.id)}
-					<Table.Row class={s.problems.length ? 'border-b-0' : undefined}>
+					<Table.Row class={s.problems.length || s.refusedAt ? 'border-b-0' : undefined}>
 						<Table.Cell><StatusBadge status={s.status} /></Table.Cell>
 						<Table.Cell class="font-medium">
 							<a href={resolve('/(app)/servers/[id]', { id: s.id })} class="hover:underline">
@@ -234,9 +234,17 @@
 						</Table.Cell>
 						<Table.Cell class="text-muted-foreground"><TimeAgo time={s.lastReportAt} /></Table.Cell>
 					</Table.Row>
-					{#if s.problems.length}
+					{#if s.problems.length || s.refusedAt}
 						<Table.Row class="hover:bg-transparent">
 							<Table.Cell colspan={7} class="pt-0">
+								{#if s.refusedAt}
+									<p
+										class="flex items-center gap-1.5 text-xs whitespace-normal text-amber-700 dark:text-amber-400"
+									>
+										<TriangleAlertIcon class="size-3.5 shrink-0" />
+										<span>Report refused <TimeAgo time={s.refusedAt} />: {s.refusedReason}</span>
+									</p>
+								{/if}
 								{#each s.problems as problem, i (i)}
 									<p
 										class="flex items-center gap-1.5 text-xs whitespace-normal text-amber-700 dark:text-amber-400"

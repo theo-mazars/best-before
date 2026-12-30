@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -35,8 +36,18 @@ type Options struct {
 	Out        io.Writer
 }
 
+const (
+	// memoryTarget is what the agent tries to stay under; its systemd unit
+	// stops it a little above.
+	memoryTarget = 384 << 20
+	// maxReportBytes is the most a dashboard can be set to accept. By default
+	// it accepts less, and says when it refuses a report.
+	maxReportBytes = 20 << 20
+)
+
 // Run collects one report and sends it.
 func Run(ctx context.Context, o Options) error {
+	debug.SetMemoryLimit(memoryTarget)
 	if o.DryRun {
 		dockerSetting := DockerAuto
 		if cfg, err := LoadConfig(o.ConfigPath); err == nil {
@@ -104,17 +115,23 @@ func override(setting, host string) string {
 }
 
 func collect(ctx context.Context, dockerSetting string, cache docker.Cache) (*report.Report, error) {
-	d, err := collectDocker(ctx, dockerSetting, cache)
-	if err != nil {
-		return nil, err
-	}
-	return &report.Report{
+	r := &report.Report{
 		SchemaVersion: report.SchemaVersion,
 		AgentVersion:  version.Version,
 		GeneratedAt:   time.Now().UTC(),
 		Host:          host.Collect(ctx, host.DefaultPaths),
-		Docker:        d,
-	}, nil
+	}
+	d, err := collectDocker(ctx, dockerSetting, cache)
+	if err != nil {
+		return nil, err
+	}
+	// Shown with the host's gaps, as Docker itself could be read.
+	if d != nil && d.Available && d.Error != "" {
+		r.Host.Errors = append(r.Host.Errors, "Docker: "+d.Error)
+		d.Error = ""
+	}
+	r.Docker = d
+	return r, r.Fit(maxReportBytes)
 }
 
 // Replaced in tests, so that results do not depend on the test machine.

@@ -54,7 +54,7 @@ func Collect(ctx context.Context, p Paths) report.Host {
 		},
 	}
 	fail := func(what string, err error) {
-		h.Errors = append(h.Errors, fmt.Sprintf("%s: %v", what, err))
+		h.Errors = append(h.Errors, report.Shorten(fmt.Sprintf("%s: %v", what, err), report.MaxTextLength))
 	}
 
 	var err error
@@ -113,7 +113,11 @@ func readDpkgStatus(path string) ([]report.InstalledPackage, error) {
 		return nil, err
 	}
 	defer f.Close()
-	return pkgdb.ParseDpkgStatus(f)
+	pkgs, err := pkgdb.ParseDpkgStatus(f)
+	if err != nil {
+		return nil, err
+	}
+	return pkgs, report.CheckPackages(pkgs)
 }
 
 func readUptime(path string) (int64, error) {

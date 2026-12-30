@@ -238,11 +238,11 @@ func sqliteRecord(rec []byte) ([]sqliteColumn, error) {
 	return cols, nil
 }
 
-// sqlitePackageBlobs returns the blob of every row of RPM's Packages table.
-func sqlitePackageBlobs(data []byte) ([][]byte, error) {
+// sqlitePackageBlobs calls fn with the blob of every row of RPM's Packages table.
+func sqlitePackageBlobs(data []byte, fn func([]byte) error) error {
 	f, err := openSQLite(data)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var root uint32
 	err = f.rows(1, func(rec []byte) error {
@@ -260,13 +260,12 @@ func sqlitePackageBlobs(data []byte) ([][]byte, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if root == 0 {
-		return nil, errAt("no Packages table")
+		return errAt("no Packages table")
 	}
-	var blobs [][]byte
-	err = f.rows(root, func(rec []byte) error {
+	return f.rows(root, func(rec []byte) error {
 		cols, err := sqliteRecord(rec)
 		if err != nil {
 			return err
@@ -274,8 +273,6 @@ func sqlitePackageBlobs(data []byte) ([][]byte, error) {
 		if len(cols) < 2 || cols[1].bytes == nil {
 			return errAt("Packages row without a header")
 		}
-		blobs = append(blobs, cols[1].bytes)
-		return nil
+		return fn(cols[1].bytes)
 	})
-	return blobs, err
 }

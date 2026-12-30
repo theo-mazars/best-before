@@ -29,6 +29,7 @@ import (
 	"github.com/anchore/grype/grype/match"
 	"github.com/anchore/grype/grype/matcher"
 	"github.com/anchore/grype/grype/matcher/stock"
+	"github.com/anchore/grype/grype/pkg"
 	"github.com/anchore/grype/grype/vulnerability"
 	syftPkg "github.com/anchore/syft/syft/pkg"
 
@@ -231,6 +232,21 @@ type Result struct {
 	Unchecked map[string]string
 }
 
+// Limits on matching one report, so that a server cannot use up the
+// dashboard's memory or keep the others waiting. A target over them is not
+// checked, and says so. Real servers have up to about 55,000 findings, nearly
+// all of them in the host's kernel packages, and take 4 minutes.
+const (
+	maxFindings      = 200_000
+	maxImageFindings = 50_000
+	maxMatchTime     = 20 * time.Minute
+)
+
+var (
+	errTooManyFindings = errors.New("too many vulnerabilities")
+	errTooLong         = errors.New("checking this server takes too long")
+)
+
 // Match returns the vulnerabilities in a report: its host packages and, for
 // each image, its packages and known software.
 func (db *DB) Match(ctx context.Context, r *report.Report) (*Result, error) {
@@ -244,9 +260,9 @@ func (db *DB) Match(ctx context.Context, r *report.Report) (*Result, error) {
 		Matchers:              matcher.NewDefaultMatchers(matcher.Config{Stock: stock.MatcherConfig{UseCPEs: true}}),
 		NormalizeByCVE:        true,
 	}
-
-	res := &Result{Findings: []Finding{}, Unchecked: map[string]string{}}
-	for _, t := range targets(r) {
+	ts := targets(r)
+	for i := range ts {
+		t := &ts[i]
 		if t.context.Distro != nil && t.hasKind(KindPackage) {
 			ok, err := db.covers(t.context.Distro)
 			if err != nil {
@@ -257,24 +273,79 @@ func (db *DB) Match(ctx context.Context, r *report.Report) (*Result, error) {
 				t.keepOnly(KindSoftware)
 			}
 		}
+	}
+	return matchTargets(ctx, ts, maxMatchTime, func(ctx context.Context, t *target, p pkg.Package) ([]match.Match, error) {
+		found, _, err := m.FindMatchesContext(ctx, []pkg.Package{p}, t.context)
+		if err != nil {
+			return nil, err
+		}
+		return found.Sorted(), nil
+	})
+}
+
+// matchTargets matches targets within the limits. Packages are matched one by
+// one, as Grype's matches take far more memory than findings: its rules that
+// span packages need to know which files each one owns, which agents don't
+// report.
+func matchTargets(ctx context.Context, ts []target, limit time.Duration, find func(context.Context, *target, pkg.Package) ([]match.Match, error)) (*Result, error) {
+	res := &Result{Findings: []Finding{}, Unchecked: map[string]string{}}
+	timed, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for i := range ts {
+		t := &ts[i]
+		room := maxFindings - len(res.Findings)
+		if t.id != TargetHost {
+			room = min(room, maxImageFindings)
+		}
+		c := newCollector(t)
+		err := func() error {
+			for _, p := range t.packages {
+				if timed.Err() != nil {
+					return errTooLong
+				}
+				found, err := find(timed, t, p)
+				if err != nil {
+					if timed.Err() != nil {
+						return errTooLong
+					}
+					return err
+				}
+				if c.add(found); len(c.byKey) > room {
+					return errTooManyFindings
+				}
+			}
+			return nil
+		}()
+		switch {
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		case errors.Is(err, errTooManyFindings), errors.Is(err, errTooLong):
+			t.uncheckable(err.Error())
+		case err != nil:
+			return nil, fmt.Errorf("matching %s: %w", t.id, err)
+		default:
+			res.Findings = append(res.Findings, c.findings()...)
+		}
 		if t.unchecked != "" {
 			res.Unchecked[t.id] = t.unchecked
 		}
-		if len(t.packages) == 0 {
-			continue
-		}
-		matches, _, err := m.FindMatchesContext(ctx, t.packages, t.context)
-		if err != nil {
-			return nil, fmt.Errorf("matching %s: %w", t.id, err)
-		}
-		res.Findings = append(res.Findings, t.findings(matches.Sorted())...)
 	}
 	return res, nil
 }
 
-func (t target) findings(matches []match.Match) []Finding {
-	byKey := map[string]Finding{}
-	fromPackages := map[string]bool{}
+// collector turns a target's matches into findings.
+type collector struct {
+	t            *target
+	byKey        map[string]Finding
+	fromPackages map[string]bool
+}
+
+func newCollector(t *target) *collector {
+	return &collector{t: t, byKey: map[string]Finding{}, fromPackages: map[string]bool{}}
+}
+
+func (c *collector) add(matches []match.Match) {
+	t := c.t
 	for _, m := range matches {
 		kind := t.kinds[m.Package.ID]
 		f := Finding{
@@ -302,19 +373,21 @@ func (t target) findings(matches []match.Match) []Finding {
 			f.URL = md.DataSource
 		}
 		key := f.Package + "\x00" + f.Vulnerability
-		if prev, ok := byKey[key]; ok {
+		if prev, ok := c.byKey[key]; ok {
 			f = merge(prev, f)
 		}
-		byKey[key] = f
+		c.byKey[key] = f
 		if kind == KindPackage {
-			fromPackages[f.Vulnerability] = true
+			c.fromPackages[f.Vulnerability] = true
 		}
 	}
+}
 
-	out := make([]Finding, 0, len(byKey))
-	for _, f := range byKey {
+func (c *collector) findings() []Finding {
+	out := make([]Finding, 0, len(c.byKey))
+	for _, f := range c.byKey {
 		// A distribution's data beats a CPE match for the same vulnerability.
-		if f.Kind == KindSoftware && fromPackages[f.Vulnerability] {
+		if f.Kind == KindSoftware && c.fromPackages[f.Vulnerability] {
 			continue
 		}
 		out = append(out, f)
@@ -329,8 +402,10 @@ func (t target) findings(matches []match.Match) []Finding {
 }
 
 // merge combines two matches of one vulnerability in one package, e.g. by
-// two CPEs: the worse assessment wins, and every fix is kept.
+// two CPEs, or in two versions installed side by side: the lowest version
+// is named, the worse assessment wins, and every fix is kept.
 func merge(a, b Finding) Finding {
+	a.Version = min(a.Version, b.Version)
 	a.CVSS = max(a.CVSS, b.CVSS)
 	a.KnownExploited = a.KnownExploited || b.KnownExploited
 	if severityRank[b.Severity] > severityRank[a.Severity] {

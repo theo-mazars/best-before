@@ -88,6 +88,10 @@ func parseSimulation(r io.Reader) ([]report.UpgradablePackage, error) {
 		return nil, err
 	}
 
+	if len(pkgs) > report.MaxPackages {
+		return nil, fmt.Errorf("%w: %d updates, more than the %d allowed", report.ErrTooMany, len(pkgs), report.MaxPackages)
+	}
+
 	// Security updates first, then by name.
 	sort.SliceStable(pkgs, func(i, j int) bool {
 		if pkgs[i].Security != pkgs[j].Security {

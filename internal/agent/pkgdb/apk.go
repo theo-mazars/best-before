@@ -16,7 +16,10 @@ func ParseApkInstalled(r io.Reader) ([]report.InstalledPackage, error) {
 	pkgs := []report.InstalledPackage{}
 	var p report.InstalledPackage
 
-	flush := func() {
+	flush := func() error {
+		if len(pkgs) == report.MaxPackages && p.Name != "" {
+			return errTooManyPackages
+		}
 		if p.Name != "" {
 			if p.Source == "" {
 				p.Source = p.Name
@@ -25,6 +28,7 @@ func ParseApkInstalled(r io.Reader) ([]report.InstalledPackage, error) {
 			pkgs = append(pkgs, p)
 		}
 		p = report.InstalledPackage{}
+		return nil
 	}
 
 	sc := bufio.NewScanner(r)
@@ -32,7 +36,9 @@ func ParseApkInstalled(r io.Reader) ([]report.InstalledPackage, error) {
 	for sc.Scan() {
 		line := sc.Text()
 		if line == "" {
-			flush()
+			if err := flush(); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		key, value, ok := strings.Cut(line, ":")
@@ -53,7 +59,9 @@ func ParseApkInstalled(r io.Reader) ([]report.InstalledPackage, error) {
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	flush()
+	if err := flush(); err != nil {
+		return nil, err
+	}
 
 	Sort(pkgs)
 	return pkgs, nil

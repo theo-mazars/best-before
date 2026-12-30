@@ -4,12 +4,17 @@ package pkgdb
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 	"sort"
 	"strings"
 
 	"github.com/theo-mazars/best-before/internal/report"
 )
+
+// The parsers stop at this many packages, rather than keep what no report may
+// hold.
+var errTooManyPackages = fmt.Errorf("%w: more than %d packages", report.ErrTooMany, report.MaxPackages)
 
 // ParseDpkgStatus parses the dpkg status database (deb822 stanzas separated
 // by blank lines) and returns the packages that are actually installed.
@@ -28,15 +33,18 @@ func parseDpkg(r io.Reader, hasStatus bool) ([]report.InstalledPackage, error) {
 	pkgs := []report.InstalledPackage{}
 	fields := map[string]string{}
 
-	flush := func() {
+	flush := func() error {
 		defer clear(fields)
 		if fields["Package"] == "" {
-			return
+			return nil
 		}
 		// Status is "<want> <flag> <state>"; only "installed" counts.
 		status := strings.Fields(fields["Status"])
 		if hasStatus && (len(status) != 3 || status[2] != "installed") {
-			return
+			return nil
+		}
+		if len(pkgs) == report.MaxPackages {
+			return errTooManyPackages
 		}
 		p := report.InstalledPackage{
 			Name:          fields["Package"],
@@ -55,6 +63,7 @@ func parseDpkg(r io.Reader, hasStatus bool) ([]report.InstalledPackage, error) {
 			}
 		}
 		pkgs = append(pkgs, p)
+		return nil
 	}
 
 	sc := bufio.NewScanner(r)
@@ -63,21 +72,30 @@ func parseDpkg(r io.Reader, hasStatus bool) ([]report.InstalledPackage, error) {
 		line := sc.Text()
 		switch {
 		case line == "":
-			flush()
+			if err := flush(); err != nil {
+				return nil, err
+			}
 		case line[0] == ' ' || line[0] == '\t':
 			// Continuation of a multi-line field (Description, Conffiles…);
 			// none of the fields we keep span several lines.
 		default:
 			key, value, ok := strings.Cut(line, ":")
-			if ok {
-				fields[key] = strings.TrimSpace(value)
+			if !ok {
+				continue
+			}
+			// The others are not kept: a stanza can have any number of them.
+			switch key {
+			case "Package", "Status", "Version", "Architecture", "Source":
+				fields[key] = strings.Clone(strings.TrimSpace(value))
 			}
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	flush()
+	if err := flush(); err != nil {
+		return nil, err
+	}
 
 	Sort(pkgs)
 	return pkgs, nil

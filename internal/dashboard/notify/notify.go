@@ -26,6 +26,7 @@ const (
 	EventEmergency = "emergency"
 	EventReminder  = "reminder"  // an emergency still open
 	EventStale     = "stale"     // a server stopped reporting
+	EventRefused   = "refused"   // a server's report was refused
 	EventRecovered = "recovered" // a stale server reports again
 	EventDigest    = "digest"
 	EventTest      = "test"
@@ -49,7 +50,7 @@ type Message struct {
 
 // Urgent messages ask for attention now; ntfy rings for them.
 func (m *Message) Urgent() bool {
-	return m.Event == EventEmergency || m.Event == EventReminder || m.Event == EventStale
+	return m.Event == EventEmergency || m.Event == EventReminder || m.Event == EventStale || m.Event == EventRefused
 }
 
 // Sender delivers messages through one channel.
@@ -187,7 +188,7 @@ func postJSON(ctx context.Context, target string, body any, header ...string) er
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return redact(err, target)
+		return fmt.Errorf("%w: %w", ErrUnreachable, redact(err, target))
 	}
 	defer resp.Body.Close()
 	reply, _ := io.ReadAll(io.LimitReader(resp.Body, 300))

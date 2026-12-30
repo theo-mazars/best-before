@@ -12,7 +12,7 @@
   },
   {
     "title": "Stale servers (1)",
-    "description": "-# No report for too long: their vulnerabilities are unknown.\n\n**[db-\\\u003c01\\\u003e](https://dashboard.example.vpn/servers/db-01-id)** · never reported",
+    "description": "-# No report for too long, or the latest one refused: new vulnerabilities there are unknown.\n\n**[db-\\\u003c01\\\u003e](https://dashboard.example.vpn/servers/db-01-id)** · never reported",
     "color": 14251782
   },
   {

@@ -51,6 +51,9 @@ func newTestDashboard(t *testing.T) *testDashboard {
 		now:      clock,
 		perIP:    newRateLimiter(1000, time.Millisecond, clock),
 		perAgent: newRateLimiter(1000, time.Millisecond, clock),
+
+		maxReport: 8 << 20,
+		reading:   newGate(reportsAtOnce, reportWait),
 	}
 	d.in.routes(d.mux)
 	return d

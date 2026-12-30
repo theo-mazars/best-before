@@ -43,6 +43,10 @@ type serverSummary struct {
 	// Problems are gaps in the report, which are never mistaken for a
 	// clean server.
 	Problems []string `json:"problems"`
+	// RefusedAt is when the latest report was refused, and RefusedReason why;
+	// everything else comes from the last one accepted.
+	RefusedAt     *time.Time `json:"refusedAt"`
+	RefusedReason string     `json:"refusedReason"`
 }
 
 type severityCount struct {
@@ -159,6 +163,8 @@ func (s *serverSummary) status(agent string, rep *store.Report) string {
 	switch {
 	case agent == "stale":
 		return statusStale
+	case rep == nil && s.RefusedAt != nil:
+		return statusAttention
 	case rep == nil:
 		return statusWaiting
 	case s.Emergencies > 0:
@@ -167,7 +173,7 @@ func (s *serverSummary) status(agent string, rep *store.Report) string {
 		return statusUnchecked
 	// Something to do now. Vulnerabilities without an update to install
 	// stay in the counts, but are no call to act.
-	case s.SecurityUpdates > 0 || s.RebootRequired || s.NotChecked > 0 || len(s.Problems) > 0:
+	case s.SecurityUpdates > 0 || s.RebootRequired || s.NotChecked > 0 || len(s.Problems) > 0 || s.RefusedAt != nil:
 		return statusAttention
 	}
 	return statusOK
@@ -230,7 +236,10 @@ type serverState struct {
 // summary loads what is known about one server, as user u sees it. The
 // state is nil before the first report arrives.
 func (w *web) summary(r *http.Request, a *store.Agent, u *store.User, settings *store.AlertSettings, now time.Time) (*serverSummary, *serverState, error) {
-	s := &serverSummary{ID: a.ID, Hostname: a.Hostname, LastReportAt: a.LastReportAt, Problems: []string{}, Severities: newSeverities()}
+	s := &serverSummary{ID: a.ID, Hostname: a.Hostname, LastReportAt: a.LastReportAt, Problems: []string{}, Severities: newSeverities(), RefusedAt: a.RefusedAt}
+	if a.RefusedAt != nil {
+		s.RefusedReason = refusalText(a.RefusedReason)
+	}
 	rep, err := w.store.Report(r.Context(), a.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		s.Status = s.status(agentStatus(a, now, w.cfg.StaleAfter), nil)
@@ -251,6 +260,9 @@ func (w *web) summary(r *http.Request, a *store.Agent, u *store.User, settings *
 	}
 	s.read(st.body)
 	s.notChecked(rep, st.body)
+	if !rep.Matched && rep.MatchAttempts >= store.MaxMatchAttempts {
+		s.Problems = append(s.Problems, "Checking this report was interrupted twice: the next one will be checked")
+	}
 	s.count(st.findings, st.risks, u.MinSeverity, settings, now)
 	s.Status = s.status(agentStatus(a, now, w.cfg.StaleAfter), rep)
 	return s, st, nil

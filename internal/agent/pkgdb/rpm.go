@@ -28,33 +28,43 @@ const (
 
 // ParseRPMDB returns the packages recorded in an RPM database file.
 func ParseRPMDB(data []byte, format RPMFormat) ([]report.InstalledPackage, error) {
-	var headers [][]byte
+	pkgs := []report.InstalledPackage{}
+	headers := 0
+	// Headers are read one at a time: together they can be as large as the
+	// file.
+	add := func(h []byte) error {
+		// Not only packages are counted: any header takes time.
+		if headers++; headers > 2*report.MaxPackages {
+			return errTooManyPackages
+		}
+		p, err := parseRPMHeader(h)
+		if err != nil {
+			return err
+		}
+		// The keys rpm trusts are recorded as pseudo-packages.
+		if p.Name == "" || p.Name == "gpg-pubkey" {
+			return nil
+		}
+		if len(pkgs) == report.MaxPackages {
+			return errTooManyPackages
+		}
+		pkgs = append(pkgs, p)
+		return nil
+	}
+
 	var err error
 	switch format {
 	case RPMSQLite:
-		headers, err = sqlitePackageBlobs(data)
+		err = sqlitePackageBlobs(data, add)
 	case RPMBerkeleyDB:
-		headers, err = bdbValues(data)
+		err = bdbValues(data, add)
 	case RPMNDB:
-		headers, err = ndbBlobs(data)
+		err = ndbBlobs(data, add)
 	default:
 		err = errors.New("unknown RPM database format")
 	}
 	if err != nil {
 		return nil, err
-	}
-
-	pkgs := []report.InstalledPackage{}
-	for _, h := range headers {
-		p, err := parseRPMHeader(h)
-		if err != nil {
-			return nil, err
-		}
-		// The keys rpm trusts are recorded as pseudo-packages.
-		if p.Name == "" || p.Name == "gpg-pubkey" {
-			continue
-		}
-		pkgs = append(pkgs, p)
 	}
 	Sort(pkgs)
 	return pkgs, nil
@@ -109,7 +119,9 @@ func parseRPMHeader(b []byte) (report.InstalledPackage, error) {
 			if typ != rpmTypeString && typ != rpmTypeI18NString {
 				return ""
 			}
-			s := data[off:]
+			// Longer than any value a report may hold, and not the megabytes
+			// that each entry of a crafted index could point to.
+			s := data[off:min(uint64(len(data)), uint64(off)+4096)]
 			if i := bytes.IndexByte(s, 0); i >= 0 {
 				s = s[:i]
 			}

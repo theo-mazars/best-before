@@ -3,8 +3,11 @@ package docker
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -34,7 +37,8 @@ func (noCache) Put(string, *report.ImageSystem) {}
 // image's package records. If listing fails, it reports Docker as
 // unavailable with the reason rather than returning a partial list that
 // could pass for a complete one. An image that cannot be read is reported
-// with the reason, and the others are still read. cache may be nil.
+// with the reason, and the others are still read. If there is more than a
+// report may hold, Error says what was left out. cache may be nil.
 func Collect(ctx context.Context, c *Client, cache Cache) report.Docker {
 	if cache == nil {
 		cache = noCache{}
@@ -72,6 +76,11 @@ func collect(ctx context.Context, c *Client, cache Cache) (report.Docker, error)
 		return d, err
 	}
 
+	var leftOut []string
+	if n := len(list); n > report.MaxContainers {
+		leftOut = append(leftOut, fmt.Sprintf("%d containers are running: only %d are reported", n, report.MaxContainers))
+		list = list[:report.MaxContainers]
+	}
 	imageIDs := map[string]bool{}
 	for _, item := range list {
 		var inspect struct {
@@ -91,19 +100,27 @@ func collect(ctx context.Context, c *Client, cache Cache) (report.Docker, error)
 		if err != nil {
 			return d, err
 		}
-		d.Containers = append(d.Containers, report.Container{
+		c := report.Container{
 			ID:             inspect.ID,
 			Name:           strings.TrimPrefix(inspect.Name, "/"),
-			Image:          inspect.Config.Image,
+			Image:          report.Shorten(inspect.Config.Image, report.MaxReferenceLength),
 			ImageID:        inspect.Image,
 			CreatedAt:      parseTime(inspect.Created),
 			ComposeProject: inspect.Config.Labels[labelComposeProject],
 			ComposeService: inspect.Config.Labels[labelComposeService],
-		})
+		}
+		c.Shorten()
+		d.Containers = append(d.Containers, c)
 		imageIDs[inspect.Image] = true
 	}
 
-	for id := range imageIDs {
+	ids := slices.Sorted(maps.Keys(imageIDs))
+	if n := len(ids); n > report.MaxImages {
+		leftOut = append(leftOut, fmt.Sprintf("%d images are in use: only %d are checked", n, report.MaxImages))
+		ids = ids[:report.MaxImages]
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
 		var inspect struct {
 			ID           string `json:"Id"`
 			RepoTags     []string
@@ -120,15 +137,23 @@ func collect(ctx context.Context, c *Client, cache Cache) (report.Docker, error)
 		if err != nil {
 			return d, err
 		}
+		// Docker can know one image by two IDs.
+		if seen[inspect.ID] {
+			continue
+		}
+		seen[inspect.ID] = true
 		img := report.Image{
 			ID:           inspect.ID,
-			RepoTags:     orEmpty(inspect.RepoTags),
-			RepoDigests:  orEmpty(inspect.RepoDigests),
+			RepoTags:     references(inspect.RepoTags),
+			RepoDigests:  references(inspect.RepoDigests),
 			CreatedAt:    parseTime(inspect.Created),
-			OS:           inspect.Os,
-			Architecture: inspect.Architecture,
+			OS:           report.Shorten(inspect.Os, report.MaxNameLength),
+			Architecture: report.Shorten(inspect.Architecture, report.MaxNameLength),
 			Versions:     versionVariables(inspect.Config.Env),
 			System:       cache.Get(inspect.ID),
+		}
+		if img.System != nil && report.CheckPackages(img.System.Packages) != nil {
+			img.System = nil // read by an agent without these limits
 		}
 		if img.System == nil {
 			img.System, err = readSystem(ctx, c, inspect.ID, platform{inspect.Os, inspect.Architecture})
@@ -136,13 +161,18 @@ func collect(ctx context.Context, c *Client, cache Cache) (report.Docker, error)
 				if ctx.Err() != nil {
 					return d, ctx.Err()
 				}
-				img.SystemError = err.Error()
+				img.System = nil
+				img.SystemError = report.Shorten(err.Error(), report.MaxTextLength)
 			} else {
 				cache.Put(inspect.ID, img.System)
 			}
 		}
 		d.Images = append(d.Images, img)
+		// Checked as images are read, so that they never add up in memory.
+		for d.Entries() > report.MaxEntries && d.DropLargest() {
+		}
 	}
+	d.Error = strings.Join(leftOut, "; ")
 
 	sort.Slice(d.Containers, func(i, j int) bool { return d.Containers[i].Name < d.Containers[j].Name })
 	sort.Slice(d.Images, func(i, j int) bool { return d.Images[i].ID < d.Images[j].ID })
@@ -153,6 +183,7 @@ func collect(ctx context.Context, c *Client, cache Cache) (report.Docker, error)
 const (
 	maxVersionVariables = 32
 	maxVersionLength    = 128
+	maxReferences       = 100 // tags, or digests
 )
 
 var versionName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*_VERSION$`)
@@ -167,7 +198,7 @@ func versionVariables(env []string) []report.VersionVariable {
 	vars := []report.VersionVariable{}
 	for _, kv := range env {
 		name, value, ok := strings.Cut(kv, "=")
-		if !ok || !versionName.MatchString(name) || value == "" || !printable(value, maxVersionLength) {
+		if !ok || len(name) > maxVersionLength || !versionName.MatchString(name) || value == "" || !printable(value, maxVersionLength) {
 			continue
 		}
 		vars = append(vars, report.VersionVariable{Name: name, Value: value})
@@ -191,11 +222,15 @@ func printable(s string, max int) bool {
 	return true
 }
 
-func orEmpty(s []string) []string {
-	if s == nil {
-		return []string{}
+// references returns an image's tags or digests, never nil.
+func references(refs []string) []string {
+	out := []string{}
+	for _, r := range refs {
+		if len(r) <= report.MaxReferenceLength && len(out) < maxReferences {
+			out = append(out, r)
+		}
 	}
-	return s
+	return out
 }
 
 // parseTime reads Docker's RFC 3339 timestamps. Some images carry no creation

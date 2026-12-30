@@ -42,11 +42,19 @@ type Report struct {
 	Matched        bool // the findings come from this report
 	// Unchecked says, by target, why packages could not be checked.
 	Unchecked map[string]string
+	// MatchAttempts counts the matchings of this report that were started
+	// and never ended, as when the dashboard was killed.
+	MatchAttempts int
 }
+
+// MaxMatchAttempts is how many times matching one report may be interrupted.
+// It is then left alone until the next report: it may be what kills the
+// dashboard.
+const MaxMatchAttempts = 2
 
 const (
 	selectReports = `SELECT agent_id, received_at, sequence, body, matched_sequence, matched_at, matched_db_built,
-		unchecked FROM latest_reports`
+		unchecked, match_attempts FROM latest_reports`
 	selectReport    = selectReports + ` WHERE agent_id = ?`
 	selectKernel    = `SELECT coalesce(json_extract(body, '$.host.kernel'), '') FROM latest_reports WHERE agent_id = ?`
 	selectAgentSeqs = `SELECT r.agent_id, r.sequence FROM latest_reports r
@@ -55,6 +63,10 @@ const (
 		JOIN agents a ON a.id = r.agent_id WHERE a.revoked_at IS NULL
 		AND (r.matched_sequence IS NULL OR r.matched_sequence != r.sequence
 			OR r.matched_db_built IS NULL OR r.matched_db_built < ?)`
+
+	startMatch = `UPDATE latest_reports SET match_attempts = match_attempts + 1
+		WHERE agent_id = ? AND sequence = ? AND match_attempts < ?`
+	endMatch = `UPDATE latest_reports SET match_attempts = 0 WHERE agent_id = ? AND sequence = ?`
 
 	selectFindingHistory = `SELECT target, package, vulnerability, first_seen_at, fixable_since
 		FROM findings WHERE agent_id = ?`
@@ -103,7 +115,7 @@ func scanReport(row interface{ Scan(...any) error }) (*Report, error) {
 	var received int64
 	var matchedSeq, matchedAt, built sql.NullInt64
 	var unchecked sql.NullString
-	if err := row.Scan(&r.AgentID, &received, &r.Sequence, &body, &matchedSeq, &matchedAt, &built, &unchecked); err != nil {
+	if err := row.Scan(&r.AgentID, &received, &r.Sequence, &body, &matchedSeq, &matchedAt, &built, &unchecked, &r.MatchAttempts); err != nil {
 		return nil, err
 	}
 	if unchecked.Valid {
@@ -167,6 +179,19 @@ func (s *Store) ReportSequences(ctx context.Context) (map[string]uint64, error) 
 		out[id] = seq
 	}
 	return out, rows.Err()
+}
+
+// StartMatch notes that matching an agent's report seq starts. It fails with
+// ErrNotFound if a newer report has arrived, or matching this one has already
+// been interrupted MaxMatchAttempts times.
+func (s *Store) StartMatch(ctx context.Context, agentID string, seq uint64) error {
+	return oneRow(s.db.ExecContext(ctx, startMatch, agentID, seq, MaxMatchAttempts))
+}
+
+// EndMatch notes that matching has ended, whether or not it succeeded.
+func (s *Store) EndMatch(ctx context.Context, agentID string, seq uint64) error {
+	_, err := s.db.ExecContext(ctx, endMatch, agentID, seq)
+	return err
 }
 
 // ReplaceFindings records the findings of the agent's report seq, and the

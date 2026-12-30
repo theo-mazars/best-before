@@ -23,7 +23,7 @@ func TestExampleConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Listen: "127.0.0.1:8443", DataDir: "/var/lib/bestbefore", TLS: TLSBuiltin, StaleAfter: 48 * time.Hour,
+	want := Config{Listen: "127.0.0.1:8443", DataDir: "/var/lib/bestbefore", TLS: TLSBuiltin, StaleAfter: 48 * time.Hour, MaxReportSize: 8 << 20,
 		SessionLifetime: 30 * 24 * time.Hour, SessionIdle: 7 * 24 * time.Hour}
 	if !reflect.DeepEqual(c, want) {
 		t.Errorf("example loads as %+v, want the defaults %+v", c, want)
@@ -41,6 +41,9 @@ func TestConfigValidation(t *testing.T) {
 		"idle above 30 days":          "session_idle = 721h\n",
 		"idle under an hour":          "session_idle = 59m\n",
 		"no idle limit":               "session_idle = 0\n",
+		"no unit":                     "max_report_size = 8\n",
+		"report size above 20 MB":     "max_report_size = 21MB\n",
+		"no report size":              "max_report_size = 0MB\n",
 		"typo":                        "lisen = 127.0.0.1:8443\n",
 	} {
 		path := filepath.Join(t.TempDir(), "dashboard.conf")

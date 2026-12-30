@@ -25,6 +25,11 @@ const (
 const (
 	MaxEnvelopeSize = 32 << 20
 	MaxReplySize    = 8 << 10
+	// PeekSize is how much of a message PeekAgentKey needs: agents write
+	// everything but the payload and the signature first.
+	PeekSize = 1 << 10
+	// SealOverhead is more than encryption adds to a payload.
+	SealOverhead    = 2 << 10
 	MaxReasonLength = 500
 
 	// MaxAge leaves room for retries; anything older may be a replay.
@@ -122,6 +127,33 @@ func ParseEnvelope(data []byte) (*Envelope, error) {
 	return &e, nil
 }
 
+// PeekAgentKey reads the agent's key from the first bytes of a message, so
+// that messages from strangers can be refused without keeping them. Nothing is
+// verified yet: compare it with the key of the parsed envelope.
+func PeekAgentKey(head []byte) (ed25519.PublicKey, bool) {
+	dec := json.NewDecoder(bytes.NewReader(head))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, false
+	}
+	for {
+		name, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return nil, false
+		}
+		if name == "agent_key" {
+			var key []byte
+			if json.Unmarshal(value, &key) != nil || len(key) != ed25519.PublicKeySize {
+				return nil, false
+			}
+			return key, true
+		}
+	}
+}
+
 func (e *Envelope) CheckTime(now time.Time) error {
 	t := time.Unix(e.Timestamp, 0)
 	switch {
@@ -140,10 +172,19 @@ func (e *Envelope) CheckSequence(last uint64) error {
 	return nil
 }
 
-func (e *Envelope) Open(k *DashboardKey, out any) error {
+// Decrypt returns the payload as the agent encoded it.
+func (e *Envelope) Decrypt(k *DashboardKey) ([]byte, error) {
 	plaintext, err := hpke.Open(k.kem, kdf, aead, e.header(), e.Payload)
 	if err != nil {
-		return errors.New("payload does not decrypt")
+		return nil, errors.New("payload does not decrypt")
+	}
+	return plaintext, nil
+}
+
+func (e *Envelope) Open(k *DashboardKey, out any) error {
+	plaintext, err := e.Decrypt(k)
+	if err != nil {
+		return err
 	}
 	return decodeStrict(plaintext, out)
 }
@@ -174,10 +215,15 @@ func RequestID(request []byte) []byte {
 }
 
 func SignReply(k *DashboardKey, request []byte, status Status, reason string) ([]byte, error) {
+	return SignReplyTo(k, RequestID(request), status, reason)
+}
+
+// SignReplyTo answers a request known only by its ID, its SHA-256.
+func SignReplyTo(k *DashboardKey, requestID []byte, status Status, reason string) ([]byte, error) {
 	if len(reason) > MaxReasonLength {
 		reason = reason[:MaxReasonLength]
 	}
-	body, err := json.Marshal(Reply{Status: status, Reason: reason, Request: RequestID(request)})
+	body, err := json.Marshal(Reply{Status: status, Reason: reason, Request: requestID})
 	if err != nil {
 		return nil, err
 	}

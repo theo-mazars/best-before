@@ -53,13 +53,13 @@ func (d *discord) Send(ctx context.Context, m *Message) error {
 // to the dashboard, keeping the most urgent items.
 func DiscordEmbeds(m *Message, now time.Time) []DiscordEmbed {
 	main := DiscordEmbed{
-		Title: cut(Clean(m.Title), discordTitle),
+		Title: Cut(Clean(m.Title), discordTitle),
 		URL:   safeLink(m.URL),
 		Color: discordColour(m.tone()),
 	}
 	footer := "Best Before"
 	if m.Footer != "" {
-		footer = cut(Clean(m.Footer), 500) + " · Best Before"
+		footer = Cut(Clean(m.Footer), 500) + " · Best Before"
 	}
 	summary := ""
 	if m.Summary != "" {
@@ -101,7 +101,7 @@ func DiscordEmbeds(m *Message, now time.Time) []DiscordEmbed {
 	for i := range titled {
 		s := &titled[i]
 		embeds = append(embeds, DiscordEmbed{
-			Title:       cut(Clean(s.heading()), discordTitle),
+			Title:       Cut(Clean(s.heading()), discordTitle),
 			Description: body(s, discordDescription),
 			Color:       discordColour(s.Tone),
 		})
@@ -158,6 +158,9 @@ func discordSection(s *Section, room int, more string) string {
 	chosen := make([]bool, len(entries))
 	shownGroup := make([]bool, len(s.Groups))
 	omitted := 0
+	for _, g := range s.Groups {
+		omitted += g.More
+	}
 	for _, i := range order {
 		e := entries[i]
 		cost := runes(e.text) + 1
@@ -283,15 +286,6 @@ func discordColour(tone string) int {
 }
 
 func runes(s string) int { return utf8.RuneCountInString(s) }
-
-// cut shortens s to n characters, with an ellipsis.
-func cut(s string, n int) string {
-	if runes(s) <= n {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:n-1]) + "…"
-}
 
 // The colours of each tone, as embeds show them on their left edge.
 var toneColours = map[string]string{
